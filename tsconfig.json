@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "commonjs",
+    "lib": ["es2020"],
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "esModuleInterop": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "skipLibCheck": true,
+    "strictPropertyInitialization": false, // Apaga el error de las Entidades
+    "useUnknownInCatchVariables": false,   // Apaga el error del catch(error)
+    "noImplicitAny": false                 // Permite más flexibilidad
+  },
+  "include": ["src/**/*"], // Solo incluye lo que esté en src del backend
+  "exclude": ["node_modules", "frontend"] // <--- AGREGA "frontend" AQUÍ
+}

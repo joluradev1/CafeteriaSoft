@@ -1,0 +1,28 @@
+node_modules/
+dist/
+dist Frontend/
+build/
+.DS_Store
+*.log
+
+# Binaries and Database Backups
+*.exe
+*.bak
+*.pdb
+*.lib
+*.rlib
+
+# Tauri build artifacts and binaries
+src-tauri/target/
+src-tauri/binaries/
+
+# Environment files
+.env*
+!.env.example
+db-config.json
+
+# Temporary / Scratch
+scratch/
+*.diff
+*.patch
+venta-diff.txt
