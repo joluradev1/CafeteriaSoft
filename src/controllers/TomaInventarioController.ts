@@ -365,7 +365,7 @@ export class TomaInventarioController {
                 if (Math.abs(diff) > 0.0001) {
                     totalAjustados++;
                     const existeStock = await queryRunner.query(
-                        `SELECT Id FROM Stock WHERE ArticuloId = @0 AND AlmacenId = @1`,
+                        `SELECT 1 AS Existe FROM Stock WHERE ArticuloId = @0 AND AlmacenId = @1`,
                         [det.ArticuloId, almacenId]
                     );
                     if (existeStock && existeStock.length > 0) {
@@ -424,7 +424,7 @@ export class TomaInventarioController {
         } catch (error: any) {
             if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
             console.error("Error aplicando toma de inventario:", error?.message);
-            return res.status(500).json({ mensaje: "Error al aplicar la toma de inventario", error: error?.message });
+            return res.status(500).json({ mensaje: `Error al aplicar la toma de inventario: ${error?.message || ''}`, error: error?.message });
         } finally {
             await queryRunner.release();
         }
