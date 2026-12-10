@@ -1,6 +1,6 @@
 {
   "name": "cafeteria-soft-backend",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cafeteria Soft - Sistema integral para Cafeterías, Heladerías, Pastelerías y Confiterías (Recetas, Producción, Mermas y POS Multimoneda)",
   "main": "dist/index.js",
   "bin": "dist/index.js",

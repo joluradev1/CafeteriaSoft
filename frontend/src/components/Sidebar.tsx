@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useEmpresa } from '../context/EmpresaContext';
+import { APP_VERSION } from '../version';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -300,6 +301,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </p>
               </div>
             </div>
+            <span
+              className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-400/20 shrink-0"
+              title={`Versión del sistema: v${APP_VERSION}`}
+            >
+              v{APP_VERSION}
+            </span>
           </div>
         )}
       </aside>

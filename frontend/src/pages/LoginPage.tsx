@@ -7,6 +7,7 @@ import {
   CheckCircle2, AlertCircle, RefreshCw, RotateCcw, X, Wifi, Database
 } from 'lucide-react';
 import { ModalConfigDb } from '../components/ModalConfigDb';
+import { APP_VERSION } from '../version';
 import {
   getServerUrl, setServerUrl, resetServerUrl, testServerConnection,
   formatServerUrl, DEFAULT_API_URL
@@ -194,7 +195,12 @@ export default function LoginPage() {
         </form>
 
         <div className="mt-8 pt-6 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 font-medium">
-          <p>© {new Date().getFullYear()} Cafeteria Soft</p>
+          <p className="flex items-center gap-1.5">
+            <span>© {new Date().getFullYear()} Cafeteria Soft</span>
+            <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+              v{APP_VERSION}
+            </span>
+          </p>
           <div className="flex items-center gap-3">
             <button
               type="button"

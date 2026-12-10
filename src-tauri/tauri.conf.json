@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "VentasSoft",
-  "version": "0.1.0",
-  "identifier": "com.ventassoft.app",
+  "productName": "CafeteriaSoft",
+  "version": "1.1.0",
+  "identifier": "com.cafeteriasoft.app",
   "build": {
     "frontendDist": "../frontend/dist",
     "devUrl": "http://localhost:5173",
