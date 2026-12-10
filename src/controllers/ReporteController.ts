@@ -278,7 +278,8 @@ export class ReporteController {
             }
 
             let filtroWhere = `
-                WHERE ${condicionStock}
+                WHERE ISNULL(a.Activo, 1) = 1
+                  AND ${condicionStock}
                   AND (
                       vp.CantidadVendidaPeriodo > 0 
                       OR (CAST(vh.UltimaVentaFecha AS DATE) >= CAST(@0 AS DATE) AND CAST(vh.UltimaVentaFecha AS DATE) <= CAST(@1 AS DATE))
@@ -287,13 +288,15 @@ export class ReporteController {
 
             if (criterio === "ULTIMA_VENTA_EN_RANGO") {
                 filtroWhere = `
-                    WHERE ${condicionStock}
+                    WHERE ISNULL(a.Activo, 1) = 1
+                      AND ${condicionStock}
                       AND CAST(vh.UltimaVentaFecha AS DATE) >= CAST(@0 AS DATE) 
                       AND CAST(vh.UltimaVentaFecha AS DATE) <= CAST(@1 AS DATE)
                 `;
             } else if (criterio === "TODOS_EN_CERO") {
                 filtroWhere = `
-                    WHERE ${condicionStock}
+                    WHERE ISNULL(a.Activo, 1) = 1
+                      AND ${condicionStock}
                 `;
             }
 

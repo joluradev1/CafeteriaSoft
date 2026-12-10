@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import api from '../api';
 import {
   ClipboardCheck,
@@ -12,12 +14,12 @@ import {
   XCircle,
   Search,
   EyeOff,
-  Eye,
   Download,
+  FileText,
   ArrowLeft,
   Play,
   Loader2,
-  AlertTriangle,
+  PackageX,
 } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
 import { useCustomDialog } from '../context/CustomDialogContext';
@@ -54,6 +56,21 @@ export const TomaInventarioPage: React.FC = () => {
 
   // Modal ubicaciones
   const [modalUbicacionesOpen, setModalUbicacionesOpen] = useState(false);
+
+  // Filtros de historial de tomas realizadas
+  const [filtroFechaDesde, setFiltroFechaDesde] = useState<string>('');
+  const [filtroFechaHasta, setFiltroFechaHasta] = useState<string>('');
+  const [filtroEstadoSesion, setFiltroEstadoSesion] = useState<'TODAS' | 'EN_PROCESO' | 'APLICADA'>('TODAS');
+
+  const sesionesFiltradas = useMemo(() => {
+    return sesiones.filter((s) => {
+      if (filtroEstadoSesion !== 'TODAS' && s.Estado !== filtroEstadoSesion) return false;
+      const fechaStr = s.FechaInicio ? String(s.FechaInicio).slice(0, 10) : '';
+      if (filtroFechaDesde && fechaStr && fechaStr < filtroFechaDesde) return false;
+      if (filtroFechaHasta && fechaStr && fechaStr > filtroFechaHasta) return false;
+      return true;
+    });
+  }, [sesiones, filtroEstadoSesion, filtroFechaDesde, filtroFechaHasta]);
 
   const cargarMaestros = async () => {
     setCargando(true);
@@ -275,6 +292,58 @@ export const TomaInventarioPage: React.FC = () => {
     XLSX.writeFile(wb, `${tomaActiva.Codigo || 'TomaInventario'}.xlsx`);
   };
 
+  const exportarPDF = (soloAjustes = false) => {
+    if (!tomaActiva) return;
+    const lista = soloAjustes
+      ? items.filter((it) => it.Contado === 1 && Math.abs(Number(it.Diferencia || 0)) > 0.0001)
+      : items.filter((it) => it.Contado === 1);
+
+    if (lista.length === 0) {
+      toast.warning(
+        soloAjustes ? 'No hay artículos con diferencia/ajuste en esta toma.' : 'No hay artículos contados para exportar.',
+        'Sin Datos'
+      );
+      return;
+    }
+
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' });
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.text(
+      soloAjustes
+        ? `REPORTE DE AJUSTES DE INVENTARIO — ${tomaActiva.Codigo}`
+        : `ACTA DE TOMA DE INVENTARIO FÍSICO — ${tomaActiva.Codigo}`,
+      14,
+      15
+    );
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Estado: ${tomaActiva.Estado}  |  Ubicación: ${tomaActiva.UbicacionNombre || 'Todas'}  |  Responsable: ${tomaActiva.UsuarioNombre || 'Sistema'}  |  Generado: ${new Date().toLocaleString()}`,
+      14,
+      21
+    );
+
+    autoTable(doc, {
+      startY: 26,
+      head: [['#', 'Código', 'Artículo', 'Ubicación', 'Stock Sistema', 'Stock Físico', 'Ajuste (+/-)', 'Impacto USD']],
+      body: lista.map((it, idx) => [
+        idx + 1,
+        it.Codigo || '',
+        it.Nombre || '',
+        it.UbicacionNombre || 'Sin Ubicación',
+        Number(it.StockSistema || 0),
+        Number(it.StockFisico || 0),
+        `${Number(it.Diferencia || 0) > 0 ? '+' : ''}${Number(it.Diferencia || 0)}`,
+        `${Number(it.ImpactoUSD || 0) >= 0 ? '+' : ''}$${Number(it.ImpactoUSD || 0).toFixed(2)}`,
+      ]),
+      headStyles: { fillColor: [79, 70, 229], textColor: 255, fontSize: 8 },
+      styles: { fontSize: 7.5, cellPadding: 2 },
+    });
+
+    doc.save(`${tomaActiva.Codigo}_${soloAjustes ? 'Ajustes' : 'Acta'}.pdf`);
+  };
+
   const resumen = useMemo(() => {
     const contados = items.filter((i) => i.Contado === 1);
     let sobrantes = 0;
@@ -333,14 +402,23 @@ export const TomaInventarioPage: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setModalUbicacionesOpen(true)}
-            className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
-          >
-            <MapPin size={16} />
-            Gestionar Ubicaciones ({ubicaciones.length})
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/reportes/articulos-en-cero"
+              className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold text-xs flex items-center gap-2"
+            >
+              <PackageX size={16} />
+              Reporte Artículos en Cero
+            </Link>
+            <button
+              type="button"
+              onClick={() => setModalUbicacionesOpen(true)}
+              className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
+            >
+              <MapPin size={16} />
+              Gestionar Ubicaciones ({ubicaciones.length})
+            </button>
+          </div>
         </div>
 
         {/* FORMULARIO NUEVA SESIÓN */}
@@ -431,11 +509,50 @@ export const TomaInventarioPage: React.FC = () => {
 
         {/* HISTORIAL Y SESIONES EN PROCESO */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xs font-black text-slate-600 uppercase tracking-wider">
-              Sesiones de Toma de Inventario (En Proceso e Historial)
+              Reportes de Inventarios Realizados y Sesiones ({sesionesFiltradas.length})
             </h3>
-            {cargando && <Loader2 size={15} className="animate-spin text-indigo-600" />}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={filtroFechaDesde}
+                onChange={(e) => setFiltroFechaDesde(e.target.value)}
+                className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+                title="Fecha desde"
+              />
+              <span className="text-xs text-slate-400 font-bold">a</span>
+              <input
+                type="date"
+                value={filtroFechaHasta}
+                onChange={(e) => setFiltroFechaHasta(e.target.value)}
+                className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+                title="Fecha hasta"
+              />
+              <select
+                value={filtroEstadoSesion}
+                onChange={(e) => setFiltroEstadoSesion(e.target.value as any)}
+                className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+              >
+                <option value="TODAS">Todos los Estados</option>
+                <option value="APLICADA">Aplicadas (Con Ajustes)</option>
+                <option value="EN_PROCESO">En Proceso</option>
+              </select>
+              {(filtroFechaDesde || filtroFechaHasta || filtroEstadoSesion !== 'TODAS') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroFechaDesde('');
+                    setFiltroFechaHasta('');
+                    setFiltroEstadoSesion('TODAS');
+                  }}
+                  className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              )}
+              {cargando && <Loader2 size={15} className="animate-spin text-indigo-600" />}
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -451,7 +568,7 @@ export const TomaInventarioPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {sesiones.map((s) => (
+                {sesionesFiltradas.map((s) => (
                   <tr key={s.Id} className="hover:bg-slate-50/80">
                     <td className="py-3 px-4 font-mono font-black text-indigo-700">{s.Codigo}</td>
                     <td className="py-3 px-4">
@@ -518,7 +635,7 @@ export const TomaInventarioPage: React.FC = () => {
                     </td>
                   </tr>
                 ))}
-                {sesiones.length === 0 && (
+                {sesionesFiltradas.length === 0 && (
                   <tr>
                     <td colSpan={7} className="p-10 text-center text-slate-400 text-xs">
                       No hay sesiones de toma de inventario registradas todavía.
@@ -586,7 +703,22 @@ export const TomaInventarioPage: React.FC = () => {
             onClick={exportarExcel}
             className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download size={15} /> Exportar Excel
+            <Download size={15} /> Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => exportarPDF(false)}
+            className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileText size={15} /> PDF Acta
+          </button>
+          <button
+            type="button"
+            onClick={() => exportarPDF(true)}
+            className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            title="Exportar PDF únicamente con los artículos que tuvieron ajuste (+/-)"
+          >
+            <FileText size={15} /> PDF Solo Ajustes
           </button>
           {enProceso && (
             <button

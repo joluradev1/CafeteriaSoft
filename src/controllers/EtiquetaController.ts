@@ -25,7 +25,7 @@ export class EtiquetaController {
                     'COL' AS Pais,
                     CASE 
                         WHEN COALESCE(c.FechaDocumento, a.FechaCreacion) IS NOT NULL 
-                        THEN RIGHT('0' + RTRIM(MONTH(COALESCE(c.FechaDocumento, a.FechaCreacion))), 2) + '/' + RIGHT(RTRIM(YEAR(COALESCE(c.FechaDocumento, a.FechaCreacion))), 2)
+                        THEN CONVERT(VARCHAR(10), COALESCE(c.FechaDocumento, a.FechaCreacion), 103)
                         ELSE ''
                     END AS FechaEntrada,
                     ISNULL(CONVERT(VARCHAR(10), c.FechaDocumento, 103), CONVERT(VARCHAR(10), a.FechaCreacion, 103)) AS FechaIngreso,
@@ -113,7 +113,7 @@ export class EtiquetaController {
                     'COL' AS Pais,
                     CASE 
                         WHEN COALESCE(c.FechaDocumento, a.FechaCreacion) IS NOT NULL 
-                        THEN RIGHT('0' + RTRIM(MONTH(COALESCE(c.FechaDocumento, a.FechaCreacion))), 2) + '/' + RIGHT(RTRIM(YEAR(COALESCE(c.FechaDocumento, a.FechaCreacion))), 2)
+                        THEN CONVERT(VARCHAR(10), COALESCE(c.FechaDocumento, a.FechaCreacion), 103)
                         ELSE ''
                     END AS FechaEntrada,
                     CONVERT(VARCHAR(10), c.FechaDocumento, 103) AS FechaIngreso,

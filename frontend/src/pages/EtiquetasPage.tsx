@@ -203,40 +203,44 @@ export const EtiquetasPage = () => {
     return String(val);
   };
 
-  // Formatear fecha de entrada de la mercancía (InvLote.FechaEntrada) -> Mes y Año (MM/AA)
+  // Formatear fecha de entrada de la mercancía -> Fecha completa (DD/MM/AAAA)
   const formatFechaEntradaDisplay = (dateString?: string): string => {
     if (!dateString || String(dateString).trim() === '' || String(dateString).includes('1900') || String(dateString).includes('1970')) {
       return 'E: S/FE';
     }
     const str = String(dateString).trim();
-    // Si ya viene formateado como MM/YY o MM/YYYY (ej: "08/26", "10/26", "10/2026")
+    // Si ya viene formateado como DD/MM/YYYY
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(str)) {
+      const [d, m, y] = str.split('/');
+      return `E: ${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
+    }
+    // Si viene como MM/YY o MM/YYYY heredado
     if (/^\d{1,2}\/\d{2,4}$/.test(str)) {
       const p = str.split('/');
       const m = p[0].padStart(2, '0');
-      const y = p[1].length === 4 ? p[1].substring(2) : p[1];
+      const y = p[1].length === 2 ? `20${p[1]}` : p[1];
       return `E: ${m}/${y}`;
     }
-    // Si viene como fecha completa (DD/MM/YYYY, YYYY-MM-DD o ISO datetime)
+    // Si viene como fecha completa (DD-MM-YYYY, YYYY-MM-DD o ISO datetime)
     try {
       const parts = str.split(/[\/\-\.\sT]/);
-      if (parts.length >= 2) {
+      if (parts.length >= 3) {
+        let day = '';
         let month = '';
         let year = '';
         if (parts[0].length === 4) {
-          // YYYY-MM-DD o YYYY-MM
-          year = parts[0].substring(2);
+          // YYYY-MM-DD
+          year = parts[0];
           month = parts[1].padStart(2, '0');
-        } else if (parts[2] && parts[2].length >= 2) {
-          // DD/MM/YYYY o DD-MM-YYYY
-          month = parts[1].padStart(2, '0');
-          year = parts[2].length === 4 ? parts[2].substring(2) : parts[2];
+          day = parts[2].padStart(2, '0');
         } else {
-          // MM/YY o similar
-          month = parts[0].padStart(2, '0');
-          year = parts[1].length === 4 ? parts[1].substring(2) : parts[1];
+          // DD/MM/YYYY o DD-MM-YYYY
+          day = parts[0].padStart(2, '0');
+          month = parts[1].padStart(2, '0');
+          year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
         }
-        if (month && year && month !== '00' && !isNaN(Number(month)) && !isNaN(Number(year))) {
-          return `E: ${month}/${year}`;
+        if (day && month && year && !isNaN(Number(day)) && !isNaN(Number(month)) && !isNaN(Number(year))) {
+          return `E: ${day}/${month}/${year}`;
         }
       }
     } catch {

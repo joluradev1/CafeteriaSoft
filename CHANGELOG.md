@@ -7,6 +7,17 @@ Todos los cambios relevantes del sistema se documentan en este archivo siguiendo
 
 ---
 
+## [1.2.1] - 2026-12-10
+
+### Mejorado
+- **Etiquetas de Precios (`EtiquetasPage.tsx` y `EtiquetaController.ts`)**: La fecha de entrada de la mercancía ahora se muestra completa con **día, mes y año** (`E: DD/MM/AAAA`).
+- **Reportes de Toma de Inventario (`TomaInventarioPage.tsx`)**:
+  - Filtro por rango de fechas (`Desde` / `Hasta`) y estado (`Aplicadas`, `En Proceso`) en el historial de inventarios realizados.
+  - Nuevos botones **PDF Acta** y **PDF Solo Ajustes** junto a Excel y acceso directo al **Reporte de Artículos en Cero**.
+- **Reporte de Artículos en Cero (`ReporteController.ts`)**: Excluye artículos inhabilitados (`Activo = 0`) de las consultas por rango de fechas.
+
+---
+
 ## [1.2.0] - 2026-12-10
 
 ### Agregado
