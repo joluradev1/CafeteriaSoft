@@ -7,6 +7,17 @@ Todos los cambios relevantes del sistema se documentan en este archivo siguiendo
 
 ---
 
+## [1.2.0] - 2026-12-10
+
+### Agregado
+- **Aplicación Nativa Android (`Inventario Móvil` — `.apk`)** en [`mobile-inventario/`](./mobile-inventario) y compilado listo para instalar en [`releases/InventarioMovil-v1.2.0.apk`](./releases/InventarioMovil-v1.2.0.apk):
+  - Conexión directa por Wi-Fi local (`http://IP-SERVIDOR:4000`, sin necesidad de HTTPS) con autodetección de **Cafeteria Soft** / **VentasSoft**.
+  - **Escáner nativo con cámara (CameraX + Google ML Kit)** con linterna, sonido y vibración.
+  - Modos de **Escaneo +1 Rápido** y **Preguntar Cantidad** (con teclado rápido `-1`, `+1`, `+5`, `+10` y cambio de **Ubicación Física** en vivo).
+  - Soporte para entrada manual o pistola Bluetooth (`12*CODIGO`), creación de ubicaciones y sesiones desde el teléfono, conteo ciego y aplicación directa al stock.
+
+---
+
 ## [1.1.0] - 2026-12-09
 
 ### Agregado
