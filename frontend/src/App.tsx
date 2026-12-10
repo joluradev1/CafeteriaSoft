@@ -4,6 +4,7 @@ import AppLayout from './components/AppLayout';
 import DashboardPage from './pages/DashboardPage';
 import ProveedoresPage from './pages/ProveedoresPage';
 import { InventarioPage } from './pages/InventarioPage';
+import { TomaInventarioPage } from './pages/TomaInventarioPage';
 import { EtiquetasPage } from './pages/EtiquetasPage';
 import { VentasPage } from './pages/VentasPage';
 import ComprasPage from './pages/ComprasPage';
@@ -79,6 +80,14 @@ function AppRoutes() {
           element={
             <RequirePermission code="INVENTARIO">
               <InventarioPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="/toma-inventario"
+          element={
+            <RequirePermission code={["INVENTARIO", "ADMIN_CONFIG"]}>
+              <TomaInventarioPage />
             </RequirePermission>
           }
         />

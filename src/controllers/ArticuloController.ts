@@ -9,9 +9,17 @@ export class ArticuloController {
 
     static getAll = async (req: Request, res: Response) => {
         try {
-            const { q } = req.query;
+            const { q, contexto } = req.query;
             const query = q ? String(q).trim() : "";
-    
+            const ctx = contexto ? String(contexto).toLowerCase() : "";
+
+            let filtroActivo = "";
+            if (ctx === "compra") {
+                filtroActivo = "AND ISNULL(a.Activo, 1) = 1";
+            } else if (ctx === "venta") {
+                filtroActivo = "AND (ISNULL(a.Activo, 1) = 1 OR ISNULL(s.Existencia, 0) > 0)";
+            }
+
             const articulos = await AppDataSource.query(`
                 SELECT TOP 2000
                     a.Id, 
@@ -21,6 +29,11 @@ export class ArticuloController {
                     a.CategoriaId,
                     c.Nombre AS CategoriaNombre,
                     CAST(ISNULL(c.PorcentajeUtilidad, 30.00) AS FLOAT) AS CategoriaUtilidad,
+                    a.UbicacionId,
+                    u.Nombre AS UbicacionNombre,
+                    ISNULL(a.Activo, 1) AS Activo,
+                    a.FechaInhabilitacion,
+                    a.MotivoInhabilitacion,
                     ISNULL(a.TipoArticulo, 'REVENTA') AS TipoArticulo,
                     ISNULL(a.UnidadMedida, 'und') AS UnidadMedida,
                     ISNULL(a.RendimientoLote, 1) AS RendimientoLote,
@@ -39,10 +52,12 @@ export class ArticuloController {
                     (SELECT COUNT(1) FROM ArticuloRecetas ar WHERE ar.ArticuloPadreId = a.Id) AS TotalIngredientesReceta
                 FROM Articulos a
                 LEFT JOIN Categorias c ON a.CategoriaId = c.Id
+                LEFT JOIN Ubicaciones u ON a.UbicacionId = u.Id
                 LEFT JOIN (
                     SELECT ArticuloId, SUM(Existencia) AS Existencia FROM Stock GROUP BY ArticuloId
                 ) s ON a.Id = s.ArticuloId
-                WHERE a.Nombre LIKE @0 OR a.Codigo LIKE @0
+                WHERE (a.Nombre LIKE @0 OR a.Codigo LIKE @0)
+                ${filtroActivo}
                 ORDER BY a.Nombre ASC
             `, [`%${query}%`]);
     
@@ -66,6 +81,11 @@ export class ArticuloController {
                     a.CategoriaId,
                     c.Nombre AS CategoriaNombre,
                     CAST(ISNULL(c.PorcentajeUtilidad, 30.00) AS FLOAT) AS CategoriaUtilidad,
+                    a.UbicacionId,
+                    u.Nombre AS UbicacionNombre,
+                    ISNULL(a.Activo, 1) AS Activo,
+                    a.FechaInhabilitacion,
+                    a.MotivoInhabilitacion,
                     ISNULL(a.TipoArticulo, 'REVENTA') AS TipoArticulo,
                     ISNULL(a.UnidadMedida, 'und') AS UnidadMedida,
                     ISNULL(a.RendimientoLote, 1) AS RendimientoLote,
@@ -83,6 +103,7 @@ export class ArticuloController {
                     ISNULL(s.Existencia, 0) AS Existencia
                 FROM Articulos a
                 LEFT JOIN Categorias c ON a.CategoriaId = c.Id
+                LEFT JOIN Ubicaciones u ON a.UbicacionId = u.Id
                 LEFT JOIN (
                     SELECT ArticuloId, SUM(Existencia) AS Existencia FROM Stock GROUP BY ArticuloId
                 ) s ON a.Id = s.ArticuloId
@@ -105,7 +126,7 @@ export class ArticuloController {
             const repo = AppDataSource.getRepository(Articulo);
             const { 
                 Id, Nombre, Descripcion, CostoCompra, PrecioVenta, EsExento, FechaVencimiento, UtilidadEsperada,
-                CategoriaId,
+                CategoriaId, UbicacionId,
                 CostoCompraUSD, CostoCompraCOP, CostoCompraVES,
                 PrecioVentaUSD, PrecioVentaCOP, PrecioVentaVES,
                 TipoArticulo, UnidadMedida, RendimientoLote, StockMinimo
@@ -206,6 +227,9 @@ export class ArticuloController {
                 if (StockMinimo !== undefined) {
                     articulo.StockMinimo = Math.max(0, Number(StockMinimo) || 0);
                 }
+                if (UbicacionId !== undefined) {
+                    articulo.UbicacionId = UbicacionId ? Number(UbicacionId) : null;
+                }
             } else {
                 // ==========================================
                 // MODO CREACIÓN (Nuevo Artículo):
@@ -232,6 +256,8 @@ export class ArticuloController {
                 articulo.UnidadMedida = UnidadMedida ? String(UnidadMedida).trim() : "und";
                 articulo.RendimientoLote = RendimientoLote && Number(RendimientoLote) > 0 ? Number(RendimientoLote) : 1;
                 articulo.StockMinimo = StockMinimo !== undefined ? Math.max(0, Number(StockMinimo) || 0) : 0;
+                articulo.UbicacionId = UbicacionId ? Number(UbicacionId) : null;
+                articulo.Activo = true;
             }
 
             const guardado = await repo.save(articulo);
@@ -281,12 +307,18 @@ export class ArticuloController {
             );
             const extrasRows = await AppDataSource.query(`
                 SELECT a.Id,
+                       ISNULL(a.Activo, 1) AS Activo,
+                       a.FechaInhabilitacion,
+                       a.MotivoInhabilitacion,
+                       a.UbicacionId,
+                       u.Nombre AS UbicacionNombre,
                        ISNULL(a.TipoArticulo, 'REVENTA') AS TipoArticulo,
                        ISNULL(a.UnidadMedida, 'und') AS UnidadMedida,
                        ISNULL(a.RendimientoLote, 1) AS RendimientoLote,
                        ISNULL(a.StockMinimo, 0) AS StockMinimo,
                        (SELECT COUNT(1) FROM ArticuloRecetas ar WHERE ar.ArticuloPadreId = a.Id) AS TotalIngredientesReceta
                 FROM Articulos a
+                LEFT JOIN Ubicaciones u ON u.Id = a.UbicacionId
             `);
             const mapExtras = new Map<number, any>();
             for (const ex of extrasRows || []) {
@@ -567,6 +599,9 @@ export class ArticuloController {
             articulo.FechaVencimiento = FechaVencimiento ? new Date(FechaVencimiento) : null;
             if (CategoriaId !== undefined && CategoriaId !== null) {
                 articulo.CategoriaId = Number(CategoriaId);
+            }
+            if (req.body.UbicacionId !== undefined) {
+                articulo.UbicacionId = req.body.UbicacionId ? Number(req.body.UbicacionId) : null;
             }
             if (TipoArticulo !== undefined && TipoArticulo !== null) {
                 articulo.TipoArticulo = String(TipoArticulo).toUpperCase().trim() || "REVENTA";
@@ -1048,6 +1083,145 @@ export class ArticuloController {
                 payload: req.body
             });
             return res.status(500).json({ mensaje: "Error interno al ajustar precios por categoría.", error: error.message });
+        }
+    };
+
+    static eliminarOInhabilitar = async (req: Request, res: Response) => {
+        try {
+            const id = Number(req.params.id);
+            const motivo = String(req.body?.motivo || req.query?.motivo || "").trim();
+            if (!id) return res.status(400).json({ mensaje: "ID de artículo inválido." });
+
+            const artRows = await AppDataSource.query(
+                `SELECT TOP 1 Id, Codigo, Nombre, ISNULL(Activo, 1) AS Activo FROM Articulos WHERE Id = @0`,
+                [id]
+            );
+            if (!artRows || artRows.length === 0) {
+                return res.status(404).json({ mensaje: "El artículo no existe." });
+            }
+            const art = artRows[0];
+
+            const movs = await AppDataSource.query(`
+                SELECT
+                    (SELECT COUNT(1) FROM VentasDetalle WHERE ArticuloId = @0) AS ventas,
+                    (SELECT COUNT(1) FROM ComprasDetalle WHERE ArticuloId = @0) AS compras,
+                    CASE WHEN OBJECT_ID('dbo.TomasInventarioDetalle', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(1) FROM TomasInventarioDetalle WHERE ArticuloId = @0) ELSE 0 END AS tomas,
+                    CASE WHEN OBJECT_ID('dbo.Ofertas', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(1) FROM Ofertas WHERE ArticuloId = @0) ELSE 0 END AS ofertas,
+                    CASE WHEN OBJECT_ID('dbo.ArticuloRecetas', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(1) FROM ArticuloRecetas WHERE ArticuloPadreId = @0 OR InsumoId = @0) ELSE 0 END AS recetas,
+                    CASE WHEN OBJECT_ID('dbo.MermasInventario', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(1) FROM MermasInventario WHERE ArticuloId = @0) ELSE 0 END AS mermas,
+                    CASE WHEN OBJECT_ID('dbo.OrdenesProduccion', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(1) FROM OrdenesProduccion WHERE ArticuloId = @0) ELSE 0 END AS producciones
+            `, [id]);
+
+            const m = movs[0] || {};
+            const totalMovs =
+                Number(m.ventas || 0) +
+                Number(m.compras || 0) +
+                Number(m.tomas || 0) +
+                Number(m.ofertas || 0) +
+                Number(m.recetas || 0) +
+                Number(m.mermas || 0) +
+                Number(m.producciones || 0);
+
+            if (totalMovs === 0) {
+                await AppDataSource.query(`DELETE FROM Stock WHERE ArticuloId = @0`, [id]);
+                await AppDataSource.query(`DELETE FROM Articulos WHERE Id = @0`, [id]);
+
+                await logAuditoria({
+                    req,
+                    modulo: "INVENTARIO",
+                    accion: "ELIMINAR_ARTICULO",
+                    entidad: "Articulos",
+                    entidadId: id,
+                    estado: "OK",
+                    httpStatus: 200,
+                    payload: { codigo: art.Codigo, nombre: art.Nombre, tipoBorrado: "FISICO" },
+                });
+
+                return res.json({
+                    accion: "ELIMINADO",
+                    mensaje: `El artículo "${art.Nombre}" no tenía movimientos y fue eliminado definitivamente del sistema.`,
+                });
+            }
+
+            const motivoFinal = motivo || "Inhabilitado por administrador (posee movimientos históricos)";
+            await AppDataSource.query(
+                `UPDATE Articulos
+                 SET Activo = 0, FechaInhabilitacion = GETDATE(), MotivoInhabilitacion = @0
+                 WHERE Id = @1`,
+                [motivoFinal, id]
+            );
+
+            await logAuditoria({
+                req,
+                modulo: "INVENTARIO",
+                accion: "INHABILITAR_ARTICULO",
+                entidad: "Articulos",
+                entidadId: id,
+                estado: "OK",
+                httpStatus: 200,
+                payload: { codigo: art.Codigo, nombre: art.Nombre, motivo: motivoFinal, totalMovimientos: totalMovs },
+            });
+
+            return res.json({
+                accion: "INHABILITADO",
+                mensaje: `El artículo "${art.Nombre}" tiene ${totalMovs} movimiento(s) en historial, por lo que fue INHABILITADO (no podrá ingresar en compras, pero su historial y Kardex se conservan intactos).`,
+            });
+        } catch (error: any) {
+            console.error("Error al eliminar/inhabilitar artículo:", error?.message);
+            return res.status(500).json({ mensaje: "Error al procesar eliminación/inhabilitación del artículo.", error: error?.message });
+        }
+    };
+
+    static cambiarEstado = async (req: Request, res: Response) => {
+        try {
+            const id = Number(req.params.id);
+            const activo = Boolean(req.body?.activo);
+            const motivo = String(req.body?.motivo || "").trim();
+
+            if (!id) return res.status(400).json({ mensaje: "ID inválido." });
+
+            const artRows = await AppDataSource.query(`SELECT TOP 1 Id, Codigo, Nombre FROM Articulos WHERE Id = @0`, [id]);
+            if (!artRows || artRows.length === 0) {
+                return res.status(404).json({ mensaje: "Artículo no encontrado." });
+            }
+
+            if (activo) {
+                await AppDataSource.query(
+                    `UPDATE Articulos SET Activo = 1, FechaInhabilitacion = NULL, MotivoInhabilitacion = NULL WHERE Id = @0`,
+                    [id]
+                );
+            } else {
+                await AppDataSource.query(
+                    `UPDATE Articulos SET Activo = 0, FechaInhabilitacion = GETDATE(), MotivoInhabilitacion = @0 WHERE Id = @1`,
+                    [motivo || "Inhabilitado manualmente", id]
+                );
+            }
+
+            await logAuditoria({
+                req,
+                modulo: "INVENTARIO",
+                accion: activo ? "REACTIVAR_ARTICULO" : "INHABILITAR_ARTICULO",
+                entidad: "Articulos",
+                entidadId: id,
+                estado: "OK",
+                httpStatus: 200,
+                payload: { codigo: artRows[0].Codigo, nombre: artRows[0].Nombre, activo, motivo },
+            });
+
+            return res.json({
+                mensaje: activo
+                    ? `Artículo "${artRows[0].Nombre}" reactivado correctamente.`
+                    : `Artículo "${artRows[0].Nombre}" inhabilitado correctamente.`,
+                activo,
+            });
+        } catch (error: any) {
+            console.error("Error cambiando estado del artículo:", error?.message);
+            return res.status(500).json({ mensaje: "Error al cambiar el estado del artículo.", error: error?.message });
         }
     };
 }

@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useReactToPrint } from 'react-to-print';
 import api from '../api';
-import { ShoppingCart, User, Plus, Save, Trash2, Coins, MapPin, Phone, CreditCard, Search, Banknote, History, Printer, Lock, Percent, Sparkles } from 'lucide-react';
+import { ShoppingCart, User, Plus, Save, Trash2, Coins, MapPin, Phone, CreditCard, Search, Banknote, History, Printer, Lock, Percent, Sparkles, PauseCircle, Clock, RotateCcw, X } from 'lucide-react';
 import { ModalArticulo } from '../components/ModalArticulo';
 import { TicketVenta } from '../components/TicketVenta';
 import { ModalCajaApertura } from '../components/ModalCajaApertura';
@@ -222,6 +222,141 @@ export const VentasPage = () => {
 
     // Ofertas y promociones activas
     const [ofertasActivas, setOfertasActivas] = useState<any[]>([]);
+
+    // Ventas Suspendidas / Cotizaciones en Espera + Auto-guardado en localStorage
+    const [ventasSuspendidas, setVentasSuspendidas] = useState<any[]>([]);
+    const [modalSuspendidasOpen, setModalSuspendidasOpen] = useState(false);
+    const [suspendidaActivaId, setSuspendidaActivaId] = useState<number | null>(null);
+    const [borradorRestaurado, setBorradorRestaurado] = useState(false);
+    const draftKey = `cafeteriasoft_venta_borrador_${auth?.usuario?.id || 'default'}`;
+
+    const cargarVentasSuspendidas = async () => {
+        try {
+            const res = await api.get('/ventas/suspendidas');
+            if (Array.isArray(res.data)) setVentasSuspendidas(res.data);
+        } catch (err) {
+            console.warn('Error cargando ventas suspendidas:', err);
+        }
+    };
+
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem(draftKey);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+                    setItems(parsed.items);
+                    if (parsed.cliente) setCliente(parsed.cliente);
+                    if (Array.isArray(parsed.pagos) && parsed.pagos.length > 0) setPagos(parsed.pagos);
+                    if (parsed.suspendidaActivaId) setSuspendidaActivaId(parsed.suspendidaActivaId);
+                    setBorradorRestaurado(true);
+                }
+            }
+        } catch {}
+        cargarVentasSuspendidas();
+    }, [draftKey]);
+
+    useEffect(() => {
+        try {
+            if (items.length > 0 || cliente.Nombre || cliente.Cedula) {
+                localStorage.setItem(
+                    draftKey,
+                    JSON.stringify({ items, cliente, pagos, suspendidaActivaId, ts: Date.now() })
+                );
+            } else {
+                localStorage.removeItem(draftKey);
+            }
+        } catch {}
+    }, [items, cliente, pagos, suspendidaActivaId, draftKey]);
+
+    const suspenderVentaActual = async () => {
+        if (items.length === 0) {
+            toast.warning('Agrega al menos un producto para suspender o guardar la cotización.', 'Carrito Vacío');
+            return;
+        }
+        const notaInput = await showPrompt({
+            title: 'Suspender Venta / Guardar Cotización',
+            message: 'Escribe una referencia opcional (ej: "Mesa 3", "Cliente fue por efectivo", "Pedido para llevar"):',
+            defaultValue: cliente.Nombre ? `Cotización - ${cliente.Nombre}` : '',
+            confirmText: 'Guardar en Espera',
+        });
+        if (notaInput === null) return;
+
+        try {
+            const res = await api.post('/ventas/suspendidas', {
+                id: suspendidaActivaId,
+                cliente,
+                nota: notaInput,
+                items,
+                pagos,
+                descuentoPorcentaje,
+                descuentoUSD,
+                totalUSD,
+            });
+            toast.success(res.data?.mensaje || 'Venta guardada en espera.', 'Venta Suspendida');
+            setItems([]);
+            setCliente({ Id: 1, Nombre: '', Cedula: '', Telefono: '', Sector: '' });
+            setPagos([nuevaLineaPago(false)]);
+            setDescuentoPorcentaje(0);
+            setDescuentoUSD(0);
+            setSuspendidaActivaId(null);
+            setBorradorRestaurado(false);
+            localStorage.removeItem(draftKey);
+            await cargarVentasSuspendidas();
+        } catch (err: any) {
+            toast.error(err?.response?.data?.mensaje || 'No se pudo suspender la venta', 'Error');
+        }
+    };
+
+    const retomarVentaSuspendida = async (id: number) => {
+        if (items.length > 0) {
+            const ok = await showConfirm({
+                title: 'Reemplazar Carrito Actual',
+                message: 'Tienes artículos montados en pantalla. ¿Deseas reemplazarlos con esta venta en espera?',
+                variant: 'warning',
+                confirmText: 'Sí, Retomar',
+                cancelText: 'Cancelar',
+            });
+            if (!ok) return;
+        }
+        try {
+            const res = await api.post(`/ventas/suspendidas/${id}/retomar`);
+            const data = res.data;
+            setItems(Array.isArray(data.items) ? data.items : []);
+            if (data.cliente) setCliente(data.cliente);
+            if (Array.isArray(data.pagos) && data.pagos.length > 0) setPagos(data.pagos);
+            else setPagos([nuevaLineaPago(false)]);
+            setSuspendidaActivaId(data.Id);
+            setBorradorRestaurado(false);
+            setModalSuspendidasOpen(false);
+            if (Array.isArray(data.alertas) && data.alertas.length > 0) {
+                toast.warning(data.alertas.join(' | '), 'Revisar Stock al Retomar');
+            } else {
+                toast.success(`Venta ${data.Codigo} retomada correctamente.`, 'Venta en Espera');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.mensaje || 'No se pudo retomar la venta', 'Error');
+        }
+    };
+
+    const descartarVentaSuspendida = async (id: number) => {
+        const ok = await showConfirm({
+            title: 'Descartar Venta en Espera',
+            message: '¿Seguro que deseas eliminar esta cotización/venta en espera?',
+            variant: 'danger',
+            confirmText: 'Sí, Descartar',
+            cancelText: 'Cancelar',
+        });
+        if (!ok) return;
+        try {
+            await api.delete(`/ventas/suspendidas/${id}`);
+            if (suspendidaActivaId === id) setSuspendidaActivaId(null);
+            await cargarVentasSuspendidas();
+            toast.success('Venta en espera descartada.', 'Descartada');
+        } catch (err: any) {
+            toast.error(err?.response?.data?.mensaje || 'Error al descartar', 'Error');
+        }
+    };
     // Insumos/Sabores/Toppings para Heladería y Cafetería
     const [modificadoresDisponibles, setModificadoresDisponibles] = useState<any[]>([]);
     const [itemModificadorIdx, setItemModificadorIdx] = useState<number | null>(null);
@@ -690,6 +825,13 @@ export const VentasPage = () => {
             };
 
             await api.post('/ventas', payload);
+            if (suspendidaActivaId) {
+                await api.put(`/ventas/suspendidas/${suspendidaActivaId}/procesada`).catch(() => {});
+                setSuspendidaActivaId(null);
+                cargarVentasSuspendidas();
+            }
+            localStorage.removeItem(draftKey);
+            setBorradorRestaurado(false);
             await reloadCurrencyConfig();
 
             setVentaParaTicket({
@@ -753,6 +895,30 @@ export const VentasPage = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={suspenderVentaActual}
+            disabled={items.length === 0}
+            className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
+            title="Guardar esta factura/cotización en espera para continuarla luego"
+          >
+            <PauseCircle size={15} />
+            Suspender / Guardar
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              cargarVentasSuspendidas();
+              setModalSuspendidasOpen(true);
+            }}
+            className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+            title="Ver facturas o cotizaciones guardadas en espera"
+          >
+            <Clock size={15} />
+            En Espera ({ventasSuspendidas.length})
+          </button>
+
           {/* Selector de Formato de Ticket */}
           <div className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
             <Printer size={15} className="text-slate-500 ml-1" />
@@ -793,6 +959,28 @@ export const VentasPage = () => {
           )}
         </div>
       </div>
+
+      {borradorRestaurado && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2.5 rounded-xl flex items-center justify-between gap-3 text-xs font-semibold">
+          <span>
+            ⚡ Se restauró automáticamente la factura que tenías en curso antes de salir o perder conexión.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setItems([]);
+              setCliente({ Id: 1, Nombre: '', Cedula: '', Telefono: '', Sector: '' });
+              setPagos([nuevaLineaPago(false)]);
+              setSuspendidaActivaId(null);
+              setBorradorRestaurado(false);
+              localStorage.removeItem(draftKey);
+            }}
+            className="px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-300 rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+          >
+            Limpiar Carrito
+          </button>
+        </div>
+      )}
 
       <div className="bg-white shadow-xl rounded-2xl overflow-hidden border border-slate-200/80">
         <div className="bg-gradient-to-br from-[#151529] via-[#1c1c38] to-[#25254d] p-6 text-white border-b border-[#2d2d56]">
@@ -1573,6 +1761,80 @@ export const VentasPage = () => {
                 isOpen={modalHistorialOpen}
                 onClose={() => setModalHistorialOpen(false)}
             />
+
+            {modalSuspendidasOpen && (
+                <div className="fixed inset-0 z-[1050] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+                        <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                                <Clock size={18} className="text-amber-400" />
+                                <div>
+                                    <h3 className="text-sm font-black uppercase">Ventas Suspendidas y Cotizaciones en Espera</h3>
+                                    <p className="text-[11px] text-slate-400">Retoma cualquier factura guardada sin perder el avance</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setModalSuspendidasOpen(false)}
+                                className="p-1.5 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="p-5 overflow-y-auto flex-1 space-y-3">
+                            {ventasSuspendidas.length === 0 ? (
+                                <div className="py-10 text-center text-slate-400 text-xs font-medium">
+                                    No hay ventas o cotizaciones en espera en este momento.
+                                </div>
+                            ) : (
+                                ventasSuspendidas.map((vs) => (
+                                    <div key={vs.Id} className="p-4 rounded-2xl border border-slate-200 hover:border-indigo-300 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                        <div className="space-y-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="font-mono font-black text-xs text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                                                    {vs.Codigo}
+                                                </span>
+                                                <span className="font-bold text-slate-800 text-xs uppercase">
+                                                    {vs.ClienteNombre || 'CLIENTE GENERAL'}
+                                                </span>
+                                                <span className="text-[11px] text-slate-500">
+                                                    ({vs.totalItems} ítem(s) / {vs.totalUnidades} und)
+                                                </span>
+                                            </div>
+                                            {vs.Nota && <p className="text-xs text-amber-800 font-semibold">📝 {vs.Nota}</p>}
+                                            <p className="text-[10px] text-slate-400">
+                                                Guardada por {vs.UsuarioNombre || 'Cajero'} • {new Date(vs.FechaActualizacion).toLocaleString()}
+                                            </p>
+                                        </div>
+
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <span className="font-mono font-black text-sm text-emerald-700 mr-2">
+                                                {formatPrecio(Number(vs.TotalUSD || 0))}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => retomarVentaSuspendida(vs.Id)}
+                                                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                            >
+                                                <RotateCcw size={14} /> Retomar
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => descartarVentaSuspendida(vs.Id)}
+                                                className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl cursor-pointer"
+                                                title="Descartar cotización"
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

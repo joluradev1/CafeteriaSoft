@@ -1,0 +1,448 @@
+import { Request, Response } from "express";
+import { AppDataSource } from "../data-source";
+import { logAuditoria } from "../audit/auditLogger";
+
+export class TomaInventarioController {
+    static listarSesiones = async (_req: Request, res: Response) => {
+        try {
+            const rows = await AppDataSource.query(`
+                SELECT TOP 60
+                    t.Id,
+                    t.Codigo,
+                    t.AlmacenId,
+                    t.UbicacionId,
+                    u.Nombre AS UbicacionNombre,
+                    t.CategoriaId,
+                    c.Nombre AS CategoriaNombre,
+                    t.ModoCiego,
+                    t.Estado,
+                    t.Observacion,
+                    t.UsuarioId,
+                    t.UsuarioNombre,
+                    t.TotalArticulosContados,
+                    CAST(t.TotalDiferenciasPositivas AS FLOAT) AS TotalDiferenciasPositivas,
+                    CAST(t.TotalDiferenciasNegativas AS FLOAT) AS TotalDiferenciasNegativas,
+                    CAST(t.ImpactoFinancieroUSD AS FLOAT) AS ImpactoFinancieroUSD,
+                    t.FechaInicio,
+                    t.FechaCierre
+                FROM TomasInventario t
+                LEFT JOIN Ubicaciones u ON u.Id = t.UbicacionId
+                LEFT JOIN Categorias c ON c.Id = t.CategoriaId
+                ORDER BY
+                    CASE WHEN t.Estado = 'EN_PROCESO' THEN 0 ELSE 1 END,
+                    t.FechaInicio DESC
+            `);
+            return res.json(rows || []);
+        } catch (error: any) {
+            console.error("Error listando tomas de inventario:", error?.message);
+            return res.status(500).json({ mensaje: "Error al listar tomas de inventario", error: error?.message });
+        }
+    };
+
+    static crearSesion = async (req: Request, res: Response) => {
+        try {
+            const almacenId = Number(req.body?.almacenId || 4);
+            const ubicacionId = req.body?.ubicacionId ? Number(req.body.ubicacionId) : null;
+            const categoriaId = req.body?.categoriaId ? Number(req.body.categoriaId) : null;
+            const modoCiego = Boolean(req.body?.modoCiego);
+            const observacion = String(req.body?.observacion || "").trim();
+
+            const user = (req as any).user;
+            const usuarioId = user?.userId || user?.id || null;
+            const usuarioNombre = user?.nombreCompleto || user?.usuario || "Admin";
+
+            const now = new Date();
+            const pad = (n: number) => String(n).padStart(2, "0");
+            const codigo = `TI-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+
+            const inserted = await AppDataSource.query(
+                `INSERT INTO TomasInventario (
+                    Codigo, AlmacenId, UbicacionId, CategoriaId, ModoCiego, Estado, Observacion, UsuarioId, UsuarioNombre
+                )
+                OUTPUT INSERTED.Id, INSERTED.Codigo, INSERTED.FechaInicio
+                VALUES (@0, @1, @2, @3, @4, 'EN_PROCESO', @5, @6, @7)`,
+                [codigo, almacenId, ubicacionId, categoriaId, modoCiego ? 1 : 0, observacion || null, usuarioId, usuarioNombre]
+            );
+
+            const tomaId = inserted[0]?.Id;
+            await logAuditoria({
+                req,
+                modulo: "INVENTARIO",
+                accion: "INICIAR_TOMA_INVENTARIO",
+                entidad: "TomasInventario",
+                entidadId: tomaId,
+                estado: "OK",
+                httpStatus: 201,
+                payload: { codigo, almacenId, ubicacionId, categoriaId, modoCiego },
+            });
+
+            return res.status(201).json(inserted[0]);
+        } catch (error: any) {
+            console.error("Error creando toma de inventario:", error?.message);
+            return res.status(500).json({ mensaje: "Error al iniciar la toma de inventario", error: error?.message });
+        }
+    };
+
+    static obtenerDetalle = async (req: Request, res: Response) => {
+        try {
+            const tomaId = Number(req.params.id);
+            if (!tomaId) return res.status(400).json({ mensaje: "ID inválido" });
+
+            const cabRows = await AppDataSource.query(
+                `SELECT TOP 1
+                    t.*,
+                    u.Nombre AS UbicacionNombre,
+                    c.Nombre AS CategoriaNombre
+                 FROM TomasInventario t
+                 LEFT JOIN Ubicaciones u ON u.Id = t.UbicacionId
+                 LEFT JOIN Categorias c ON c.Id = t.CategoriaId
+                 WHERE t.Id = @0`,
+                [tomaId]
+            );
+            if (!cabRows || cabRows.length === 0) {
+                return res.status(404).json({ mensaje: "Sesión de toma de inventario no encontrada." });
+            }
+
+            const toma = cabRows[0];
+            const almacenId = Number(toma.AlmacenId || 4);
+
+            // Si la toma está APLICADA, mostramos únicamente los registros que se contaron en esa sesión
+            if (toma.Estado !== "EN_PROCESO") {
+                const detalleCerrado = await AppDataSource.query(
+                    `SELECT
+                        d.Id AS DetalleId,
+                        d.ArticuloId,
+                        a.Codigo,
+                        a.Nombre,
+                        c.Nombre AS CategoriaNombre,
+                        d.UbicacionId,
+                        u.Nombre AS UbicacionNombre,
+                        CAST(d.StockSistema AS FLOAT) AS StockSistema,
+                        CAST(d.StockFisico AS FLOAT) AS StockFisico,
+                        CAST(d.Diferencia AS FLOAT) AS Diferencia,
+                        CAST(d.CostoUnitarioUSD AS FLOAT) AS CostoUnitarioUSD,
+                        CAST(d.ImpactoUSD AS FLOAT) AS ImpactoUSD,
+                        1 AS Contado,
+                        d.FechaConteo
+                     FROM TomasInventarioDetalle d
+                     INNER JOIN Articulos a ON a.Id = d.ArticuloId
+                     LEFT JOIN Categorias c ON c.Id = a.CategoriaId
+                     LEFT JOIN Ubicaciones u ON u.Id = ISNULL(d.UbicacionId, a.UbicacionId)
+                     WHERE d.TomaId = @0
+                     ORDER BY u.Nombre ASC, a.Nombre ASC`,
+                    [tomaId]
+                );
+                return res.json({ toma, items: detalleCerrado || [] });
+            }
+
+            // Si está EN_PROCESO, combinamos los artículos del alcance (Ubicación / Categoría) con los ya contados
+            const params: any[] = [tomaId, almacenId];
+            let whereExtra = "WHERE ISNULL(a.Activo, 1) = 1";
+            if (toma.UbicacionId) {
+                params.push(Number(toma.UbicacionId));
+                whereExtra += ` AND (a.UbicacionId = @${params.length - 1} OR d.Id IS NOT NULL)`;
+            }
+            if (toma.CategoriaId) {
+                params.push(Number(toma.CategoriaId));
+                whereExtra += ` AND (a.CategoriaId = @${params.length - 1} OR d.Id IS NOT NULL)`;
+            }
+
+            const items = await AppDataSource.query(
+                `SELECT
+                    d.Id AS DetalleId,
+                    a.Id AS ArticuloId,
+                    a.Codigo,
+                    a.Nombre,
+                    a.CategoriaId,
+                    c.Nombre AS CategoriaNombre,
+                    a.UbicacionId,
+                    u.Nombre AS UbicacionNombre,
+                    CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema,
+                    CASE WHEN d.Id IS NOT NULL THEN CAST(d.StockFisico AS FLOAT) ELSE NULL END AS StockFisico,
+                    CASE WHEN d.Id IS NOT NULL THEN CAST(d.StockFisico - ISNULL(s.Existencia, 0) AS FLOAT) ELSE 0 END AS Diferencia,
+                    CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUnitarioUSD,
+                    CASE WHEN d.Id IS NOT NULL THEN CAST((d.StockFisico - ISNULL(s.Existencia, 0)) * ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) ELSE 0 END AS ImpactoUSD,
+                    CASE WHEN d.Id IS NOT NULL THEN 1 ELSE 0 END AS Contado,
+                    d.FechaConteo
+                 FROM Articulos a
+                 LEFT JOIN Categorias c ON c.Id = a.CategoriaId
+                 LEFT JOIN Ubicaciones u ON u.Id = a.UbicacionId
+                 LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
+                 LEFT JOIN TomasInventarioDetalle d ON d.ArticuloId = a.Id AND d.TomaId = @0
+                 ${whereExtra}
+                 ORDER BY CASE WHEN d.Id IS NOT NULL THEN 0 ELSE 1 END, u.Nombre ASC, a.Nombre ASC`,
+                params
+            );
+
+            return res.json({ toma, items: items || [] });
+        } catch (error: any) {
+            console.error("Error obteniendo detalle de toma:", error?.message);
+            return res.status(500).json({ mensaje: "Error al cargar el detalle de la toma de inventario", error: error?.message });
+        }
+    };
+
+    static registrarConteo = async (req: Request, res: Response) => {
+        try {
+            const tomaId = Number(req.params.id);
+            const { articuloId, codigo, cantidad, modo = "FIJAR", ubicacionId } = req.body;
+            const cantNum = Number(cantidad);
+
+            if (!tomaId || (!articuloId && !codigo) || isNaN(cantNum) || cantNum < 0) {
+                return res.status(400).json({ mensaje: "Datos de conteo inválidos." });
+            }
+
+            const tomaRows = await AppDataSource.query(
+                `SELECT TOP 1 * FROM TomasInventario WHERE Id = @0 AND Estado = 'EN_PROCESO'`,
+                [tomaId]
+            );
+            if (!tomaRows || tomaRows.length === 0) {
+                return res.status(400).json({ mensaje: "La toma de inventario no existe o ya fue finalizada." });
+            }
+            const toma = tomaRows[0];
+            const almacenId = Number(toma.AlmacenId || 4);
+
+            // Buscar artículo por ID o por Código exacto (escáner de código de barras)
+            let artRows: any[] = [];
+            if (articuloId) {
+                artRows = await AppDataSource.query(
+                    `SELECT TOP 1 a.Id, a.Codigo, a.Nombre, a.UbicacionId,
+                            CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUSD,
+                            CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema
+                     FROM Articulos a
+                     LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
+                     WHERE a.Id = @0`,
+                    [Number(articuloId), almacenId]
+                );
+            } else {
+                const codClean = String(codigo).trim();
+                artRows = await AppDataSource.query(
+                    `SELECT TOP 1 a.Id, a.Codigo, a.Nombre, a.UbicacionId,
+                            CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUSD,
+                            CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema
+                     FROM Articulos a
+                     LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
+                     WHERE UPPER(a.Codigo) = UPPER(@0)`,
+                    [codClean, almacenId]
+                );
+            }
+
+            if (!artRows || artRows.length === 0) {
+                return res.status(404).json({ mensaje: `No se encontró ningún artículo con el código "${codigo || articuloId}".` });
+            }
+
+            const art = artRows[0];
+            const stockSistema = Number(art.StockSistema || 0);
+            const costoUSD = Number(art.CostoUSD || 0);
+
+            // Si se envió una nueva ubicación desde el conteo, actualizarla también en Articulos
+            let ubicacionFinal = art.UbicacionId || toma.UbicacionId || null;
+            if (ubicacionId !== undefined) {
+                ubicacionFinal = ubicacionId ? Number(ubicacionId) : null;
+                await AppDataSource.query(`UPDATE Articulos SET UbicacionId = @0 WHERE Id = @1`, [ubicacionFinal, art.Id]);
+            }
+
+            const existingRows = await AppDataSource.query(
+                `SELECT Id, CAST(StockFisico AS FLOAT) AS StockFisico FROM TomasInventarioDetalle WHERE TomaId = @0 AND ArticuloId = @1`,
+                [tomaId, art.Id]
+            );
+
+            let stockFisicoFinal = cantNum;
+            if (String(modo).toUpperCase() === "SUMAR" && existingRows && existingRows.length > 0) {
+                stockFisicoFinal = Number(existingRows[0].StockFisico || 0) + cantNum;
+            }
+
+            const diferencia = Number((stockFisicoFinal - stockSistema).toFixed(4));
+            const impactoUSD = Number((diferencia * costoUSD).toFixed(4));
+
+            if (existingRows && existingRows.length > 0) {
+                await AppDataSource.query(
+                    `UPDATE TomasInventarioDetalle
+                     SET StockSistema = @0, StockFisico = @1, Diferencia = @2,
+                         CostoUnitarioUSD = @3, ImpactoUSD = @4, UbicacionId = @5, FechaConteo = GETDATE()
+                     WHERE Id = @6`,
+                    [stockSistema, stockFisicoFinal, diferencia, costoUSD, impactoUSD, ubicacionFinal, existingRows[0].Id]
+                );
+            } else {
+                await AppDataSource.query(
+                    `INSERT INTO TomasInventarioDetalle (
+                        TomaId, ArticuloId, StockSistema, StockFisico, Diferencia, CostoUnitarioUSD, ImpactoUSD, UbicacionId
+                    ) VALUES (@0, @1, @2, @3, @4, @5, @6, @7)`,
+                    [tomaId, art.Id, stockSistema, stockFisicoFinal, diferencia, costoUSD, impactoUSD, ubicacionFinal]
+                );
+            }
+
+            // Recalcular resumen en cabecera
+            await AppDataSource.query(
+                `UPDATE TomasInventario
+                 SET TotalArticulosContados = (SELECT COUNT(1) FROM TomasInventarioDetalle WHERE TomaId = @0),
+                     TotalDiferenciasPositivas = ISNULL((SELECT SUM(Diferencia) FROM TomasInventarioDetalle WHERE TomaId = @0 AND Diferencia > 0), 0),
+                     TotalDiferenciasNegativas = ISNULL((SELECT SUM(ABS(Diferencia)) FROM TomasInventarioDetalle WHERE TomaId = @0 AND Diferencia < 0), 0),
+                     ImpactoFinancieroUSD = ISNULL((SELECT SUM(ImpactoUSD) FROM TomasInventarioDetalle WHERE TomaId = @0), 0)
+                 WHERE Id = @0`,
+                [tomaId]
+            );
+
+            return res.json({
+                articuloId: art.Id,
+                codigo: art.Codigo,
+                nombre: art.Nombre,
+                stockSistema,
+                stockFisico: stockFisicoFinal,
+                diferencia,
+                impactoUSD,
+                ubicacionId: ubicacionFinal,
+            });
+        } catch (error: any) {
+            console.error("Error registrando conteo:", error?.message);
+            return res.status(500).json({ mensaje: "Error al registrar conteo", error: error?.message });
+        }
+    };
+
+    static aplicarToma = async (req: Request, res: Response) => {
+        const tomaId = Number(req.params.id);
+        if (!tomaId) return res.status(400).json({ mensaje: "ID inválido" });
+
+        const queryRunner = AppDataSource.createQueryRunner();
+        await queryRunner.connect();
+
+        try {
+            const tomaRows = await queryRunner.query(
+                `SELECT TOP 1 * FROM TomasInventario WHERE Id = @0 AND Estado = 'EN_PROCESO'`,
+                [tomaId]
+            );
+            if (!tomaRows || tomaRows.length === 0) {
+                return res.status(400).json({ mensaje: "La toma de inventario no existe o ya fue cerrada." });
+            }
+            const toma = tomaRows[0];
+            const almacenId = Number(toma.AlmacenId || 4);
+
+            const detalles = await queryRunner.query(
+                `SELECT
+                    d.Id,
+                    d.ArticuloId,
+                    a.Codigo,
+                    a.Nombre,
+                    CAST(d.StockFisico AS FLOAT) AS StockFisico,
+                    CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistemaActual,
+                    CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUSD
+                 FROM TomasInventarioDetalle d
+                 INNER JOIN Articulos a ON a.Id = d.ArticuloId
+                 LEFT JOIN Stock s ON s.ArticuloId = d.ArticuloId AND s.AlmacenId = @1
+                 WHERE d.TomaId = @0`,
+                [tomaId, almacenId]
+            );
+
+            if (!detalles || detalles.length === 0) {
+                return res.status(400).json({ mensaje: "Debe contar al menos un artículo antes de aplicar el inventario." });
+            }
+
+            await queryRunner.startTransaction();
+
+            let totalAjustados = 0;
+            let totalPositivas = 0;
+            let totalNegativas = 0;
+            let impactoTotalUSD = 0;
+
+            for (const det of detalles) {
+                const stockSistema = Number(det.StockSistemaActual || 0);
+                const stockFisico = Number(det.StockFisico || 0);
+                const diff = Number((stockFisico - stockSistema).toFixed(4));
+                const costoUSD = Number(det.CostoUSD || 0);
+                const impacto = Number((diff * costoUSD).toFixed(4));
+
+                if (diff > 0) totalPositivas += diff;
+                if (diff < 0) totalNegativas += Math.abs(diff);
+                impactoTotalUSD += impacto;
+
+                // Actualizar valores congelados del detalle al momento exacto del cierre
+                await queryRunner.query(
+                    `UPDATE TomasInventarioDetalle
+                     SET StockSistema = @0, Diferencia = @1, CostoUnitarioUSD = @2, ImpactoUSD = @3
+                     WHERE Id = @4`,
+                    [stockSistema, diff, costoUSD, impacto, det.Id]
+                );
+
+                if (Math.abs(diff) > 0.0001) {
+                    totalAjustados++;
+                    const existeStock = await queryRunner.query(
+                        `SELECT Id FROM Stock WHERE ArticuloId = @0 AND AlmacenId = @1`,
+                        [det.ArticuloId, almacenId]
+                    );
+                    if (existeStock && existeStock.length > 0) {
+                        await queryRunner.query(
+                            `UPDATE Stock SET Existencia = @0 WHERE ArticuloId = @1 AND AlmacenId = @2`,
+                            [stockFisico, det.ArticuloId, almacenId]
+                        );
+                    } else {
+                        await queryRunner.query(
+                            `INSERT INTO Stock (ArticuloId, AlmacenId, Existencia) VALUES (@0, @1, @2)`,
+                            [det.ArticuloId, almacenId, stockFisico]
+                        );
+                    }
+                }
+            }
+
+            await queryRunner.query(
+                `UPDATE TomasInventario
+                 SET Estado = 'APLICADA',
+                     FechaCierre = GETDATE(),
+                     TotalArticulosContados = @0,
+                     TotalDiferenciasPositivas = @1,
+                     TotalDiferenciasNegativas = @2,
+                     ImpactoFinancieroUSD = @3
+                 WHERE Id = @4`,
+                [detalles.length, totalPositivas, totalNegativas, impactoTotalUSD, tomaId]
+            );
+
+            await queryRunner.commitTransaction();
+
+            await logAuditoria({
+                req,
+                modulo: "INVENTARIO",
+                accion: "APLICAR_TOMA_INVENTARIO",
+                entidad: "TomasInventario",
+                entidadId: tomaId,
+                estado: "OK",
+                httpStatus: 200,
+                payload: {
+                    codigo: toma.Codigo,
+                    almacenId,
+                    totalContados: detalles.length,
+                    totalAjustados,
+                    totalPositivas,
+                    totalNegativas,
+                    impactoTotalUSD,
+                },
+            });
+
+            return res.json({
+                mensaje: `Toma de inventario ${toma.Codigo} aplicada exitosamente. Se ajustaron ${totalAjustados} de ${detalles.length} artículos contados.`,
+                totalContados: detalles.length,
+                totalAjustados,
+                impactoTotalUSD,
+            });
+        } catch (error: any) {
+            if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+            console.error("Error aplicando toma de inventario:", error?.message);
+            return res.status(500).json({ mensaje: "Error al aplicar la toma de inventario", error: error?.message });
+        } finally {
+            await queryRunner.release();
+        }
+    };
+
+    static cancelarToma = async (req: Request, res: Response) => {
+        try {
+            const tomaId = Number(req.params.id);
+            if (!tomaId) return res.status(400).json({ mensaje: "ID inválido" });
+
+            await AppDataSource.query(
+                `UPDATE TomasInventario SET Estado = 'CANCELADA', FechaCierre = GETDATE() WHERE Id = @0 AND Estado = 'EN_PROCESO'`,
+                [tomaId]
+            );
+
+            return res.json({ mensaje: "Toma de inventario cancelada." });
+        } catch (error: any) {
+            return res.status(500).json({ mensaje: "Error cancelando toma de inventario", error: error?.message });
+        }
+    };
+}

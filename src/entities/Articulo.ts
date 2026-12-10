@@ -64,4 +64,16 @@ export class Articulo {
 
     @Column({ name: "StockMinimo", type: "decimal", precision: 18, scale: 4, default: 0, nullable: true })
     StockMinimo?: number;
+
+    @Column({ name: "Activo", type: "bit", default: true })
+    Activo!: boolean;
+
+    @Column({ name: "FechaInhabilitacion", type: "datetime", nullable: true })
+    FechaInhabilitacion?: Date | null;
+
+    @Column({ name: "MotivoInhabilitacion", type: "nvarchar", length: 250, nullable: true })
+    MotivoInhabilitacion?: string | null;
+
+    @Column({ name: "UbicacionId", type: "int", nullable: true })
+    UbicacionId?: number | null;
 }

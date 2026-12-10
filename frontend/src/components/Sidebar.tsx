@@ -19,7 +19,8 @@ import {
   PackageX,
   Coffee,
   ChefHat,
-  AlertOctagon
+  AlertOctagon,
+  ClipboardCheck
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useEmpresa } from '../context/EmpresaContext';
@@ -90,6 +91,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           path: '/inventario',
           permiso: 'INVENTARIO',
           icon: <Box size={19} />
+        },
+        {
+          name: 'Toma de Inventario',
+          path: '/toma-inventario',
+          permiso: ['INVENTARIO', 'ADMIN_CONFIG'],
+          icon: <ClipboardCheck size={19} />
         },
         {
           name: 'Recetas y Producción',

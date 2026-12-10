@@ -12,7 +12,11 @@ import {
   Plus,
   Pencil,
   Tag,
-  Sparkles
+  Sparkles,
+  MapPin,
+  ClipboardCheck,
+  Trash2,
+  RotateCcw
 } from 'lucide-react';
 import { KardexModal } from './KardexModal';
 import { ModalFormularioArticulo } from '../components/ModalFormularioArticulo';
@@ -20,18 +24,24 @@ import { ModalAjusteInventario } from '../components/ModalAjusteInventario';
 import { ModalCorreccionPrecio } from '../components/ModalCorreccionPrecio';
 import { ModalGestionCategorias } from '../components/ModalGestionCategorias';
 import { ModalGestionOfertas } from '../components/ModalGestionOfertas';
+import { ModalGestionUbicaciones } from '../components/ModalGestionUbicaciones';
 import { useCurrency } from '../context/CurrencyContext';
 import { useAuth } from '../auth/AuthContext';
+import { useCustomDialog } from '../context/CustomDialogContext';
 
 export const InventarioPage = () => {
   const { formatPrecio, monedaDefecto } = useCurrency();
   const { auth } = useAuth();
+  const { toast, showConfirm } = useCustomDialog();
   const permisos = auth?.permisos || [];
   const roles = auth?.roles || [];
   const esAdmin = permisos.includes('ADMIN_CONFIG') || permisos.includes('INVENTARIO') || roles.includes('ADMIN');
 
   const [inventario, setInventario] = useState<any[]>([]);
+  const [ubicaciones, setUbicaciones] = useState<any[]>([]);
   const [filtroAlmacen, setFiltroAlmacen] = useState('');
+  const [filtroUbicacion, setFiltroUbicacion] = useState('');
+  const [filtroActivo, setFiltroActivo] = useState<'ACTIVOS' | 'INACTIVOS' | 'TODOS'>('ACTIVOS');
   const [filtroTipo, setFiltroTipo] = useState<string>('TODOS');
   const [busqueda, setBusqueda] = useState('');
 
@@ -52,13 +62,49 @@ export const InventarioPage = () => {
 
   const [modalCategoriasAbierto, setModalCategoriasAbierto] = useState(false);
   const [modalOfertasAbierto, setModalOfertasAbierto] = useState(false);
+  const [modalUbicacionesAbierto, setModalUbicacionesAbierto] = useState(false);
 
   const cargarInventario = async () => {
     try {
-      const res = await api.get(`/reportes/inventario?almacenId=${filtroAlmacen}`);
-      setInventario(res.data);
+      const [resInv, resUbi] = await Promise.all([
+        api.get(`/reportes/inventario?almacenId=${filtroAlmacen}`),
+        api.get('/ubicaciones').catch(() => ({ data: [] })),
+      ]);
+      setInventario(resInv.data || []);
+      setUbicaciones(Array.isArray(resUbi.data) ? resUbi.data : []);
     } catch (error) {
       console.error('Error al cargar inventario', error);
+    }
+  };
+
+  const handleEliminarOInhabilitar = async (item: any) => {
+    const id = item.ArticuloId || item.Id;
+    const ok = await showConfirm({
+      title: 'Eliminar / Inhabilitar Artículo',
+      message: `¿Qué deseas hacer con "${item.Producto}"?\n\n• Si NO tiene movimientos históricos, se eliminará definitivamente.\n• Si YA tiene compras, ventas, recetas o mermas, se INHABILITARÁ para impedir nuevas compras conservando su historial.`,
+      variant: 'danger',
+      confirmText: 'Sí, Continuar',
+      cancelText: 'Cancelar',
+    });
+    if (!ok) return;
+
+    try {
+      const res = await api.delete(`/articulos/${id}`);
+      toast.success(res.data?.mensaje || 'Operación completada.', res.data?.accion === 'ELIMINADO' ? 'Artículo Eliminado' : 'Artículo Inhabilitado');
+      await cargarInventario();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.mensaje || 'Error al procesar artículo', 'Error');
+    }
+  };
+
+  const handleReactivar = async (item: any) => {
+    const id = item.ArticuloId || item.Id;
+    try {
+      const res = await api.put(`/articulos/${id}/estado`, { activo: true });
+      toast.success(res.data?.mensaje || 'Artículo reactivado.', 'Reactivado');
+      await cargarInventario();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.mensaje || 'Error al reactivar artículo', 'Error');
     }
   };
 
@@ -66,9 +112,18 @@ export const InventarioPage = () => {
     const term = busqueda.toLowerCase();
     const nombre = (item.Producto || '').toLowerCase();
     const codigo = (item.Codigo || item.codigo || '').toLowerCase();
-    const coincideTexto = nombre.includes(term) || codigo.includes(term);
+    const ubiNom = (item.UbicacionNombre || '').toLowerCase();
+    const coincideTexto = nombre.includes(term) || codigo.includes(term) || ubiNom.includes(term);
     const tipoItem = (item.TipoArticulo || 'REVENTA').toUpperCase();
     const coincideTipo = filtroTipo === 'TODOS' || tipoItem === filtroTipo;
+
+    const estaActivo = item.Activo === undefined ? true : Boolean(item.Activo);
+    if (filtroActivo === 'ACTIVOS' && !estaActivo) return false;
+    if (filtroActivo === 'INACTIVOS' && estaActivo) return false;
+
+    if (filtroUbicacion === 'SIN_UBICACION' && item.UbicacionId) return false;
+    if (filtroUbicacion && filtroUbicacion !== 'SIN_UBICACION' && Number(item.UbicacionId) !== Number(filtroUbicacion)) return false;
+
     return coincideTexto && coincideTipo;
   });
 
@@ -188,6 +243,23 @@ export const InventarioPage = () => {
                 <Sparkles size={16} className="text-amber-600" />
                 Ofertas & Promociones
               </button>
+
+              <button
+                type="button"
+                onClick={() => setModalUbicacionesAbierto(true)}
+                className="px-3.5 py-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200/80 rounded-xl font-bold text-xs shadow-xs flex items-center gap-2 transition-all"
+              >
+                <MapPin size={16} className="text-sky-600" />
+                Ubicaciones
+              </button>
+
+              <Link
+                to="/toma-inventario"
+                className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-bold text-xs shadow-sm flex items-center gap-2 transition-all"
+              >
+                <ClipboardCheck size={16} />
+                Toma de Inventario
+              </Link>
             </>
           )}
 
@@ -226,8 +298,41 @@ export const InventarioPage = () => {
             />
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-semibold text-slate-500 shrink-0">
-            <span className="bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200/60">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={filtroUbicacion}
+              onChange={(e) => setFiltroUbicacion(e.target.value)}
+              className="bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold py-2 px-3 rounded-xl outline-none cursor-pointer"
+            >
+              <option value="">Todas las Ubicaciones</option>
+              <option value="SIN_UBICACION">Sin Ubicación</option>
+              {ubicaciones.map((u) => (
+                <option key={u.Id} value={u.Id}>📍 {u.Nombre}</option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              {([
+                { id: 'ACTIVOS', label: 'Activos' },
+                { id: 'INACTIVOS', label: 'Inhabilitados' },
+                { id: 'TODOS', label: 'Todos' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFiltroActivo(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    filtroActivo === tab.id
+                      ? 'bg-white text-indigo-700 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <span className="bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200/60 text-xs font-semibold text-slate-500">
               Total Items: <strong className="text-slate-800">{inventarioFiltrado.length}</strong>
             </span>
           </div>
@@ -280,13 +385,25 @@ export const InventarioPage = () => {
                   className="hover:bg-slate-50/80 transition-colors group"
                 >
                   <td className="py-3.5 px-5">
-                    <div className="font-bold text-slate-800 uppercase">
-                      {item.Producto}
+                    <div className="font-bold text-slate-800 uppercase flex items-center gap-2">
+                      <span className={item.Activo === false || item.Activo === 0 ? 'line-through text-slate-400' : ''}>
+                        {item.Producto}
+                      </span>
+                      {(item.Activo === false || item.Activo === 0) && (
+                        <span className="text-[9px] font-black uppercase bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded-md">
+                          INHABILITADO
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
                       <span className="text-[10px] font-mono font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md">
                         {item.Codigo || item.codigo || 'SIN CÓDIGO'}
                       </span>
+                      {item.UbicacionNombre && (
+                        <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                          <MapPin size={10} /> {item.UbicacionNombre}
+                        </span>
+                      )}
                       <span
                         className={`text-[9px] font-extrabold px-2 py-0.5 rounded-md border uppercase ${
                           item.TipoArticulo === 'PREPARADO'
@@ -387,6 +504,27 @@ export const InventarioPage = () => {
                             <DollarSign size={13} />
                             Precio
                           </button>
+
+                          {item.Activo === false || item.Activo === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => handleReactivar(item)}
+                              title="Reactivar artículo para compras y ventas"
+                              className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 py-1.5 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <RotateCcw size={13} />
+                              Reactivar
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleEliminarOInhabilitar(item)}
+                              title="Eliminar (si no tiene movimientos) o Inhabilitar (si tiene historial)"
+                              className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 py-1.5 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -444,6 +582,12 @@ export const InventarioPage = () => {
         abierto={modalOfertasAbierto}
         alCerrar={() => setModalOfertasAbierto(false)}
         onOfertasChange={cargarInventario}
+      />
+
+      <ModalGestionUbicaciones
+        abierto={modalUbicacionesAbierto}
+        alCerrar={() => setModalUbicacionesAbierto(false)}
+        onUbicacionesChange={cargarInventario}
       />
     </div>
   );

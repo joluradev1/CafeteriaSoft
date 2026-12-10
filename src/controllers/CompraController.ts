@@ -24,6 +24,24 @@ export class CompraController {
             return res.status(400).json({ mensaje: "El número de factura es obligatorio." });
         }
 
+        // Validar que ningún artículo de la compra esté INHABILITADO (Activo = 0)
+        try {
+            const artIds = Items.map((it: any) => Number(it.ArticuloId || it.Id)).filter((id: number) => id > 0);
+            if (artIds.length > 0) {
+                const inactivos = await AppDataSource.query(
+                    `SELECT Id, Codigo, Nombre FROM Articulos WHERE Id IN (${artIds.join(",")}) AND ISNULL(Activo, 1) = 0`
+                );
+                if (inactivos && inactivos.length > 0) {
+                    const lista = inactivos.map((a: any) => `${a.Nombre} (${a.Codigo})`).join(", ");
+                    return res.status(400).json({
+                        mensaje: `No se pueden ingresar unidades por compra a artículos inhabilitados: ${lista}. Reactívelos primero desde Inventario si desea comprarlos.`,
+                    });
+                }
+            }
+        } catch (valErr: any) {
+            console.warn("No se pudo validar estado Activo en compra:", valErr?.message);
+        }
+
         let fechaDocumento: Date | null = null;
         if (FechaFactura) {
             const partes = String(FechaFactura).split('T')[0].split('-');

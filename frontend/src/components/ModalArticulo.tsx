@@ -58,6 +58,7 @@ export const ModalArticulo = ({
   const origenPrecioRef = useRef<'utilidad' | 'manual'>('utilidad');
 
   const [categorias, setCategorias] = useState<any[]>([]);
+  const [ubicaciones, setUbicaciones] = useState<any[]>([]);
   const [mostrarGestionCategorias, setMostrarGestionCategorias] = useState(false);
 
   const [nuevoArt, setNuevoArt] = useState({
@@ -68,6 +69,7 @@ export const ModalArticulo = ({
     PrecioVenta: 0,
     LlevaIva: false,
     CategoriaId: 1,
+    UbicacionId: '' as string | number,
     UnidadMedidaId: 1,
     TipoArticulo: 'REVENTA',
     UnidadMedida: 'und',
@@ -129,8 +131,12 @@ export const ModalArticulo = ({
 
   const cargarCategorias = async () => {
     try {
-      const res = await api.get('/categorias');
-      setCategorias(res.data);
+      const [resCat, resUbi] = await Promise.all([
+        api.get('/categorias'),
+        api.get('/ubicaciones').catch(() => ({ data: [] })),
+      ]);
+      setCategorias(resCat.data || []);
+      setUbicaciones(Array.isArray(resUbi.data) ? resUbi.data : []);
     } catch (e) {
       console.error("Error al cargar categorías", e);
     }
@@ -176,6 +182,7 @@ export const ModalArticulo = ({
           PrecioVenta: articuloParaEditar.PrecioVenta || 0,
           LlevaIva: porcentajeIva > 0,
           CategoriaId: articuloParaEditar.CategoriaId || 1,
+          UbicacionId: articuloParaEditar.UbicacionId || '',
           UnidadMedidaId: articuloParaEditar.UnidadMedidaId || 1,
           TipoArticulo: articuloParaEditar.TipoArticulo || 'REVENTA',
           UnidadMedida: articuloParaEditar.UnidadMedida || 'und',
@@ -194,7 +201,7 @@ export const ModalArticulo = ({
         setBusqueda('');
         setNuevoArt({
           Id: null, Nombre: '', Codigo: '', CostoCompra: 0, PrecioVenta: 0, LlevaIva: false,
-          CategoriaId: 1, UnidadMedidaId: 1, TipoArticulo: 'REVENTA', UnidadMedida: 'und',
+          CategoriaId: 1, UbicacionId: '', UnidadMedidaId: 1, TipoArticulo: 'REVENTA', UnidadMedida: 'und',
           RendimientoLote: 1, StockMinimo: 0, cantBultos: 1, unidXBulto: 1, porcentajeIva: 0,
           FechaVencimiento: '', UtilidadEsperada: 30
         });
@@ -205,13 +212,13 @@ export const ModalArticulo = ({
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
       if (busqueda.length > 1) {
-        api.get(`/articulos?q=${busqueda.trim()}`).then(res => setResultados(res.data));
+        api.get(`/articulos?q=${encodeURIComponent(busqueda.trim())}&contexto=${tipo}`).then(res => setResultados(res.data));
       } else {
         setResultados([]);
       }
     }, 300);
     return () => clearTimeout(delayDebounceFn);
-  }, [busqueda]);
+  }, [busqueda, tipo]);
 
   useEffect(() => {
     const baseParaPrecio = (monedaActiva === 'USD' && tieneDiferencial)
@@ -288,6 +295,7 @@ export const ModalArticulo = ({
         PrecioVenta: Number(precioInicial.toFixed(2)),
         LlevaIva: !art.EsExento,
         CategoriaId: art.CategoriaId || 1,
+        UbicacionId: art.UbicacionId || '',
         UnidadMedidaId: art.UnidadMedidaId || 1,
         TipoArticulo: art.TipoArticulo || 'REVENTA',
         UnidadMedida: art.UnidadMedida || 'und',
@@ -317,6 +325,7 @@ export const ModalArticulo = ({
         FechaVencimiento: nuevoArt.FechaVencimiento || null,
         UtilidadEsperada: Number(nuevoArt.UtilidadEsperada),
         CategoriaId: Number(nuevoArt.CategoriaId || 1),
+        UbicacionId: nuevoArt.UbicacionId ? Number(nuevoArt.UbicacionId) : null,
         TipoArticulo: nuevoArt.TipoArticulo || 'REVENTA',
         UnidadMedida: nuevoArt.UnidadMedida || 'und',
         RendimientoLote: Number(nuevoArt.RendimientoLote || 1),
@@ -453,7 +462,7 @@ export const ModalArticulo = ({
                       const catDef = categorias[0];
                       setNuevoArt({
                         Id: null, Nombre: '', Codigo: '', CostoCompra: 0, PrecioVenta: 0, LlevaIva: false,
-                        CategoriaId: catDef ? catDef.Id : 1, UnidadMedidaId: 1,
+                        CategoriaId: catDef ? catDef.Id : 1, UbicacionId: '', UnidadMedidaId: 1,
                         TipoArticulo: 'REVENTA', UnidadMedida: 'und', RendimientoLote: 1, StockMinimo: 0,
                         cantBultos: 1, unidXBulto: 1, porcentajeIva: 0,
                         FechaVencimiento: '', UtilidadEsperada: catDef ? Number(catDef.PorcentajeUtilidad) : 30
@@ -652,6 +661,21 @@ export const ModalArticulo = ({
                     />
                   </div>
                 </div>
+                {ubicaciones.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-indigo-100">
+                    <label className="text-[9px] font-black text-indigo-700 uppercase">Ubicación Física (Estante / Vitrina / Nevera)</label>
+                    <select
+                      className="w-full mt-1 p-2 bg-white rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-700 text-xs border border-indigo-200 cursor-pointer"
+                      value={nuevoArt.UbicacionId}
+                      onChange={(e) => setNuevoArt(prev => ({ ...prev, UbicacionId: e.target.value }))}
+                    >
+                      <option value="">— Sin Ubicación Asignada —</option>
+                      {ubicaciones.map((u) => (
+                        <option key={u.Id} value={u.Id}>{u.Nombre}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Recuadro de Ingreso: Bultos, Costos, IVA y Cálculos */}

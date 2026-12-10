@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, Save, Package, Barcode, Percent, Tag, Edit3, Lock, Info, Loader2 } from 'lucide-react';
+import { X, Save, Package, Barcode, Percent, Tag, Edit3, Lock, Info, Loader2, MapPin, Plus } from 'lucide-react';
 import api from '../api';
 import { handleUppercaseChange } from '../utils/textUtils';
+import { ModalGestionUbicaciones } from './ModalGestionUbicaciones';
 
 interface Props {
     abierto: boolean;
@@ -13,6 +14,8 @@ interface Props {
 export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess }: Props) => {
     const esEdicion = Boolean(articulo);
     const [categorias, setCategorias] = useState<any[]>([]);
+    const [ubicaciones, setUbicaciones] = useState<any[]>([]);
+    const [mostrarGestionUbicaciones, setMostrarGestionUbicaciones] = useState(false);
     const [cargando, setCargando] = useState(false);
     const [guardando, setGuardando] = useState(false);
 
@@ -20,6 +23,7 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
     const [nombre, setNombre] = useState('');
     const [codigo, setCodigo] = useState('');
     const [esExento, setEsExento] = useState(false);
+    const [ubicacionId, setUbicacionId] = useState<string>('');
     const [tipoArticulo, setTipoArticulo] = useState('REVENTA');
     const [unidadMedida, setUnidadMedida] = useState('und');
     const [rendimientoLote, setRendimientoLote] = useState(1);
@@ -37,17 +41,29 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
         existencia: number;
     } | null>(null);
 
-    // Cargar categorías (necesarias para creación)
+    const cargarUbicaciones = async () => {
+        try {
+            const res = await api.get('/ubicaciones');
+            setUbicaciones(Array.isArray(res.data) ? res.data : []);
+        } catch (e) {
+            console.error(e);
+        }
+    };
+
+    // Cargar categorías y ubicaciones
     useEffect(() => {
-        if (abierto && !esEdicion) {
-            api.get('/categorias').then(res => {
-                const cats = res.data || [];
-                setCategorias(cats);
-                if (cats.length > 0 && !categoriaId) {
-                    setCategoriaId(cats[0].Id);
-                    setUtilidadEsperada(Number(cats[0].PorcentajeUtilidad) || 30);
-                }
-            }).catch(console.error);
+        if (abierto) {
+            cargarUbicaciones();
+            if (!esEdicion) {
+                api.get('/categorias').then(res => {
+                    const cats = res.data || [];
+                    setCategorias(cats);
+                    if (cats.length > 0 && !categoriaId) {
+                        setCategoriaId(cats[0].Id);
+                        setUtilidadEsperada(Number(cats[0].PorcentajeUtilidad) || 30);
+                    }
+                }).catch(console.error);
+            }
         }
     }, [abierto, esEdicion]);
 
@@ -60,6 +76,7 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
             setNombre((articulo.Nombre || articulo.Producto || '').toUpperCase());
             setCodigo((articulo.Codigo || articulo.codigo || '').toUpperCase());
             setEsExento(Boolean(articulo.EsExento));
+            setUbicacionId(articulo.UbicacionId ? String(articulo.UbicacionId) : '');
             setTipoArticulo(articulo.TipoArticulo || 'REVENTA');
             setUnidadMedida(articulo.UnidadMedida || 'und');
             setRendimientoLote(Number(articulo.RendimientoLote || 1));
@@ -75,6 +92,7 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
                             setNombre((d.Nombre || '').toUpperCase());
                             setCodigo((d.Codigo || '').toUpperCase());
                             setEsExento(Boolean(d.EsExento));
+                            setUbicacionId(d.UbicacionId ? String(d.UbicacionId) : '');
                             setTipoArticulo(d.TipoArticulo || 'REVENTA');
                             setUnidadMedida(d.UnidadMedida || 'und');
                             setRendimientoLote(Number(d.RendimientoLote || 1));
@@ -103,6 +121,7 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
             setNombre('');
             setCodigo('');
             setEsExento(false);
+            setUbicacionId('');
             setTipoArticulo('REVENTA');
             setUnidadMedida('und');
             setRendimientoLote(1);
@@ -133,6 +152,7 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
                     Nombre: nombreFinal,
                     Codigo: codigoFinal,
                     EsExento: Boolean(esExento),
+                    UbicacionId: ubicacionId ? Number(ubicacionId) : null,
                     TipoArticulo: tipoArticulo,
                     UnidadMedida: unidadMedida,
                     RendimientoLote: Number(rendimientoLote) || 1,
@@ -144,6 +164,7 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
                     Nombre: nombreFinal,
                     Codigo: codigoFinal,
                     CategoriaId: Number(categoriaId) || 1,
+                    UbicacionId: ubicacionId ? Number(ubicacionId) : null,
                     EsExento: Boolean(esExento),
                     TipoArticulo: tipoArticulo,
                     UnidadMedida: unidadMedida,
@@ -263,6 +284,34 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
                                         Haga clic para alternar entre Exento y Gravable.
                                     </p>
                                 </div>
+                            </div>
+
+                            {/* Ubicación Física (Estante / Vitrina / Nevera) */}
+                            <div>
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5">
+                                        <MapPin size={13} className="text-indigo-600" /> Ubicación Física (Estante / Vitrina / Nevera)
+                                    </label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setMostrarGestionUbicaciones(true)}
+                                        className="text-[11px] font-bold text-indigo-600 hover:underline flex items-center gap-0.5 cursor-pointer"
+                                    >
+                                        <Plus size={12} /> Gestionar Ubicaciones
+                                    </button>
+                                </div>
+                                <select
+                                    className="w-full p-2.5 border-2 border-slate-200 rounded-xl outline-none focus:border-indigo-500 bg-slate-50 font-bold text-slate-700 text-xs sm:text-sm transition-all shadow-xs cursor-pointer"
+                                    value={ubicacionId}
+                                    onChange={(e) => setUbicacionId(e.target.value)}
+                                >
+                                    <option value="">— Sin Ubicación Asignada —</option>
+                                    {ubicaciones.map((u) => (
+                                        <option key={u.Id} value={u.Id}>
+                                            {u.Nombre}{u.Descripcion ? ` (${u.Descripcion})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
 
                             {/* Clasificación Cafetería / Heladería */}
@@ -440,6 +489,15 @@ export const ModalFormularioArticulo = ({ abierto, alCerrar, articulo, onSuccess
                     )}
                 </form>
             </div>
+
+            <ModalGestionUbicaciones
+                abierto={mostrarGestionUbicaciones}
+                alCerrar={() => {
+                    setMostrarGestionUbicaciones(false);
+                    cargarUbicaciones();
+                }}
+                onUbicacionesChange={cargarUbicaciones}
+            />
         </div>
     );
 };

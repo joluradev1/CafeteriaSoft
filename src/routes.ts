@@ -14,6 +14,9 @@ import { CajaController } from "./controllers/CajaController";
 import { EtiquetaController } from "./controllers/EtiquetaController";
 import { OfertaController } from "./controllers/OfertaController";
 import { CafeteriaController } from "./controllers/CafeteriaController";
+import { UbicacionController } from "./controllers/UbicacionController";
+import { VentaSuspendidaController } from "./controllers/VentaSuspendidaController";
+import { TomaInventarioController } from "./controllers/TomaInventarioController";
 import { requireAuth, requirePermiso } from "./middlewares/authMiddleware";
 
 const routes = Router();
@@ -81,6 +84,22 @@ routes.put('/articulos/ajustar-precios-categoria', requireAuth, requirePermiso([
 routes.get("/articulos/:id", requireAuth, requirePermiso(["INVENTARIO", "VENTAS", "COMPRAS", "ADMIN_CONFIG"]), ArticuloController.getById);
 routes.post("/articulos", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), ArticuloController.save);
 routes.put("/articulos/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), ArticuloController.save);
+routes.delete("/articulos/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), ArticuloController.eliminarOInhabilitar);
+routes.put("/articulos/:id/estado", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), ArticuloController.cambiarEstado);
+
+// --- UBICACIONES FÍSICAS ---
+routes.get("/ubicaciones", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS", "VENTAS", "ADMIN_CONFIG"]), UbicacionController.listar);
+routes.post("/ubicaciones", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), UbicacionController.crear);
+routes.put("/ubicaciones/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), UbicacionController.actualizar);
+routes.delete("/ubicaciones/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), UbicacionController.eliminar);
+
+// --- TOMA DE INVENTARIO RÁPIDO ---
+routes.get("/toma-inventario", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.listarSesiones);
+routes.post("/toma-inventario", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.crearSesion);
+routes.get("/toma-inventario/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.obtenerDetalle);
+routes.post("/toma-inventario/:id/contar", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.registrarConteo);
+routes.post("/toma-inventario/:id/aplicar", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.aplicarToma);
+routes.delete("/toma-inventario/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.cancelarToma);
 
 
 // --- PROVEEDORES ---
@@ -109,6 +128,11 @@ routes.post("/cajas/auditar", requireAuth, requirePermiso(["REPORTE_CUADRE_CAJA"
 // --- VENTAS ---
 routes.post("/ventas", requireAuth, requirePermiso(["VENTAS"]), VentaController.registrar);
 routes.get("/ventas/correlativo", requireAuth, requirePermiso(["VENTAS"]), VentaController.getSiguienteCorrelativo);
+routes.get("/ventas/suspendidas", requireAuth, requirePermiso(["VENTAS"]), VentaSuspendidaController.listar);
+routes.post("/ventas/suspendidas", requireAuth, requirePermiso(["VENTAS"]), VentaSuspendidaController.guardar);
+routes.post("/ventas/suspendidas/:id/retomar", requireAuth, requirePermiso(["VENTAS"]), VentaSuspendidaController.retomar);
+routes.put("/ventas/suspendidas/:id/procesada", requireAuth, requirePermiso(["VENTAS"]), VentaSuspendidaController.marcarProcesada);
+routes.delete("/ventas/suspendidas/:id", requireAuth, requirePermiso(["VENTAS"]), VentaSuspendidaController.eliminar);
 routes.get("/ventas/cuadre-caja", requireAuth, requirePermiso(["REPORTE_CUADRE_CAJA", "VENTAS", "ADMIN_CONFIG"]), VentaController.getCuadreCaja);
 routes.get("/ventas/historial", requireAuth, requirePermiso(["HISTORIAL_FACTURAS", "ADMIN_CONFIG"]), VentaController.getHistorial);
 routes.get("/ventas/:id/detalle", requireAuth, requirePermiso(["HISTORIAL_FACTURAS", "VENTAS", "ADMIN_CONFIG"]), VentaController.getDetalle);
