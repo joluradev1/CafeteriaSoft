@@ -87,5 +87,8 @@ data class ConteoResult(
     val stockFisico: Double,
     val diferencia: Double,
     val impactoUSD: Double,
-    val ubicacionId: Int?
+    val ubicacionId: Int?,
+    val precioVentaUSD: Double = 0.0,
+    val precioVentaCOP: Double = 0.0,
+    val precioVentaVES: Double = 0.0
 )

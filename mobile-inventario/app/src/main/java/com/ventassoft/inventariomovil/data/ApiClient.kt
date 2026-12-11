@@ -145,13 +145,15 @@ class ApiClient(context: Context) {
                 val rolesArr = obj.optJSONArray("roles") ?: uObj?.optJSONArray("roles")
                 if (rolesArr != null) {
                     for (i in 0 until rolesArr.length()) {
-                        if (rolesArr.optString(i).uppercase() == "ADMIN") esAdmin = true
+                        val r = rolesArr.optString(i).uppercase()
+                        if (r == "ADMIN" || r == "MASTER") esAdmin = true
                     }
                 }
                 val permsArr = obj.optJSONArray("permisos") ?: uObj?.optJSONArray("permisos")
                 if (permsArr != null) {
                     for (i in 0 until permsArr.length()) {
-                        if (permsArr.optString(i).uppercase() == "ADMIN_CONFIG") esAdmin = true
+                        val p = permsArr.optString(i).uppercase()
+                        if (p == "ADMIN_CONFIG" || p == "MASTER") esAdmin = true
                     }
                 }
 
@@ -339,7 +341,10 @@ class ApiClient(context: Context) {
                         stockFisico = o.optDouble("stockFisico", 0.0),
                         diferencia = o.optDouble("diferencia", 0.0),
                         impactoUSD = o.optDouble("impactoUSD", 0.0),
-                        ubicacionId = if (o.isNull("ubicacionId")) null else o.optInt("ubicacionId")
+                        ubicacionId = if (o.isNull("ubicacionId")) null else o.optInt("ubicacionId"),
+                        precioVentaUSD = o.optDouble("precioVentaUSD", 0.0),
+                        precioVentaCOP = o.optDouble("precioVentaCOP", 0.0),
+                        precioVentaVES = o.optDouble("precioVentaVES", 0.0)
                     )
                 )
             }

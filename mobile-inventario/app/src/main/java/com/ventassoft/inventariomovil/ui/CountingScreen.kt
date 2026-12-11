@@ -58,6 +58,8 @@ fun CountingScreen(
     var filterTab by remember { mutableStateOf("TODOS") } // TODOS, PENDIENTES, CONTADOS, DIFERENCIAS
 
     var editingItem by remember { mutableStateOf<TomaItem?>(null) }
+    var draftQtyByArticulo by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var draftUbiByArticulo by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
     var showApplyConfirm by remember { mutableStateOf(false) }
     var applying by remember { mutableStateOf(false) }
 
@@ -153,7 +155,10 @@ fun CountingScreen(
                 modo = "SUMAR"
             ).onSuccess { res ->
                 actualizarItemLocal(res)
-                statusBanner = Pair("✓ ${res.nombre} → Físico: ${formatQty(res.stockFisico)}", false)
+                val pvpTxt = if (esAdmin && modoAdminActivo) {
+                    " | PVP: ${formatPrecioDisplay(res.precioVentaUSD, res.precioVentaCOP, res.precioVentaVES, monedaConfig)}"
+                } else ""
+                statusBanner = Pair("✓ ${res.nombre} → Físico: ${formatQty(res.stockFisico)}$pvpTxt", false)
             }.onFailure { err ->
                 statusBanner = Pair(err.message ?: "Código \"$cod\" no encontrado", true)
             }
@@ -407,6 +412,14 @@ fun CountingScreen(
                                             color = Color(0xFF475569)
                                         )
                                     }
+                                    if (esAdmin && modoAdminActivo) {
+                                        Text(
+                                            text = "PVP: ${formatPrecioDisplay(item.precioVentaUSD, item.precioVentaCOP, item.precioVentaVES, monedaConfig)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFFB45309)
+                                        )
+                                    }
                                 }
 
                                 Column(horizontalAlignment = Alignment.End) {
@@ -437,14 +450,22 @@ fun CountingScreen(
     // Diálogo rápido de conteo manual + cambio de ubicación física
     if (editingItem != null) {
         val it = editingItem!!
-        var qtyText by remember(it.articuloId) {
-            mutableStateOf(if (it.contado) formatQty(it.stockFisico ?: 0.0) else "")
+        var qtyText by remember(it.articuloId, draftQtyByArticulo) {
+            val saved = if (draftQtyByArticulo?.first == it.articuloId) draftQtyByArticulo?.second else null
+            mutableStateOf(saved ?: if (it.contado) formatQty(it.stockFisico ?: 0.0) else "")
         }
-        var selUbiId by remember(it.articuloId) { mutableStateOf(it.ubicacionId) }
+        var selUbiId by remember(it.articuloId, draftUbiByArticulo) {
+            val hasSaved = draftUbiByArticulo?.first == it.articuloId
+            mutableStateOf(if (hasSaved) draftUbiByArticulo?.second else it.ubicacionId)
+        }
         var ubiExpanded by remember { mutableStateOf(false) }
 
         AlertDialog(
-            onDismissRequest = { editingItem = null },
+            onDismissRequest = {
+                draftQtyByArticulo = null
+                draftUbiByArticulo = null
+                editingItem = null
+            },
             title = {
                 Column {
                     Text(it.nombre, fontWeight = FontWeight.Black, fontSize = 15.sp)
@@ -455,6 +476,21 @@ fun CountingScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!ocultarSistema) {
                         Text("Stock en Sistema: ${formatQty(it.stockSistema)}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF334155))
+                    }
+                    if (esAdmin && modoAdminActivo) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFEF3C7),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Precio de Venta actual: ${formatPrecioDisplay(it.precioVentaUSD, it.precioVentaCOP, it.precioVentaVES, monedaConfig)}",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp,
+                                color = Color(0xFF92400E),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
                     OutlinedTextField(
@@ -505,6 +541,9 @@ fun CountingScreen(
                         OutlinedButton(
                             onClick = {
                                 val target = it
+                                // Preservar el borrador de cantidad y ubicación para no perderlo al regresar
+                                draftQtyByArticulo = Pair(target.articuloId, qtyText)
+                                draftUbiByArticulo = Pair(target.articuloId, selUbiId)
                                 editingItem = null
                                 adminEditItem = target
                             },
@@ -534,6 +573,8 @@ fun CountingScreen(
                                 ).onSuccess { res ->
                                     actualizarItemLocal(res)
                                     statusBanner = Pair("✓ ${res.nombre} actualizado a ${formatQty(res.stockFisico)}", false)
+                                    draftQtyByArticulo = null
+                                    draftUbiByArticulo = null
                                     editingItem = null
                                 }.onFailure { err ->
                                     statusBanner = Pair(err.message ?: "Error al guardar", true)
@@ -545,7 +586,11 @@ fun CountingScreen(
                 ) { Text("Guardar") }
             },
             dismissButton = {
-                TextButton(onClick = { editingItem = null }) { Text("Cancelar") }
+                TextButton(onClick = {
+                    draftQtyByArticulo = null
+                    draftUbiByArticulo = null
+                    editingItem = null
+                }) { Text("Cancelar") }
             }
         )
     }
@@ -553,6 +598,10 @@ fun CountingScreen(
     // Diálogo MODO ADMINISTRADOR: corregir Nombre, Código, Precio y enviar a cola de Etiquetas por Reemplazo
     if (adminEditItem != null) {
         val it = adminEditItem!!
+        val ubiBorrador = if (draftUbiByArticulo?.first == it.articuloId) draftUbiByArticulo?.second else it.ubicacionId
+        val qtyBorradorNum = if (draftQtyByArticulo?.first == it.articuloId) {
+            draftQtyByArticulo?.second?.replace(",", ".")?.toDoubleOrNull()
+        } else null
         var editNombre by remember(it.articuloId) { mutableStateOf(it.nombre) }
         var editCodigo by remember(it.articuloId) { mutableStateOf(it.codigo) }
         var editMoneda by remember(it.articuloId) { mutableStateOf(monedaConfig.monedaDefecto) }
@@ -563,12 +612,18 @@ fun CountingScreen(
         }
         var editPrecio by remember(it.articuloId) { mutableStateOf(precioInicial) }
         var enviarEtiqueta by remember(it.articuloId) { mutableStateOf(true) }
-        val cantSugerida = ((it.stockFisico ?: it.stockSistema).toInt()).coerceAtLeast(1)
+        val cantSugerida = ((qtyBorradorNum ?: it.stockFisico ?: it.stockSistema).toInt()).coerceAtLeast(1)
         var editCantEtiquetas by remember(it.articuloId) { mutableStateOf(cantSugerida.toString()) }
         var guardandoAdmin by remember { mutableStateOf(false) }
 
         AlertDialog(
-            onDismissRequest = { if (!guardandoAdmin) adminEditItem = null },
+            onDismissRequest = {
+                if (!guardandoAdmin) {
+                    val volverA = it
+                    adminEditItem = null
+                    editingItem = volverA
+                }
+            },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color(0xFFD97706))
@@ -646,23 +701,26 @@ fun CountingScreen(
                                 codigo = editCodigo,
                                 precioVenta = pVal,
                                 monedaPrecio = editMoneda,
-                                ubicacionId = it.ubicacionId,
+                                ubicacionId = ubiBorrador,
                                 enviarEtiqueta = enviarEtiqueta,
                                 cantidadEtiquetas = cEtiq
                             ).onSuccess { res ->
+                                val updatedItem = it.copy(
+                                    nombre = res.nombre,
+                                    codigo = res.codigo,
+                                    precioVentaUSD = res.precioVentaUSD,
+                                    precioVentaCOP = res.precioVentaCOP,
+                                    precioVentaVES = res.precioVentaVES,
+                                    ubicacionId = res.ubicacionId,
+                                    ubicacionNombre = ubicaciones.firstOrNull { u -> u.id == res.ubicacionId }?.nombre ?: it.ubicacionNombre
+                                )
                                 items = items.map { row ->
-                                    if (row.articuloId == res.articuloId) {
-                                        row.copy(
-                                            nombre = res.nombre,
-                                            codigo = res.codigo,
-                                            precioVentaUSD = res.precioVentaUSD,
-                                            precioVentaCOP = res.precioVentaCOP,
-                                            precioVentaVES = res.precioVentaVES
-                                        )
-                                    } else row
+                                    if (row.articuloId == res.articuloId) updatedItem else row
                                 }
                                 statusBanner = Pair("✓ ${res.mensaje}", false)
                                 adminEditItem = null
+                                // Volver al diálogo de conteo manteniendo intacta la cantidad y ubicación que ya tenía
+                                editingItem = updatedItem
                             }.onFailure { err ->
                                 statusBanner = Pair(err.message ?: "Error al corregir artículo", true)
                             }
@@ -673,7 +731,11 @@ fun CountingScreen(
                 ) { Text(if (guardandoAdmin) "Guardando..." else "Guardar y Encolar") }
             },
             dismissButton = {
-                TextButton(enabled = !guardandoAdmin, onClick = { adminEditItem = null }) { Text("Cancelar") }
+                TextButton(enabled = !guardandoAdmin, onClick = {
+                    val volverA = it
+                    adminEditItem = null
+                    editingItem = volverA
+                }) { Text("Volver al Conteo") }
             }
         )
     }
@@ -714,4 +776,18 @@ fun CountingScreen(
 
 private fun formatQty(v: Double): String {
     return if (v % 1.0 == 0.0) v.toLong().toString() else String.format("%.2f", v)
+}
+
+private fun formatPrecioDisplay(usd: Double, cop: Double, ves: Double, cfg: MonedaConfig): String {
+    return when (cfg.monedaDefecto.uppercase()) {
+        "COP" -> {
+            val valCop = if (cop > 0) cop else usd * cfg.tasaCOP
+            "COP\$ ${String.format("%,.0f", valCop)} (\$${String.format("%.2f", usd)})"
+        }
+        "VES" -> {
+            val valVes = if (ves > 0) ves else usd * cfg.tasaVES
+            "Bs. ${String.format("%,.2f", valVes)} (\$${String.format("%.2f", usd)})"
+        }
+        else -> "\$${String.format("%.2f", usd)} USD"
+    }
 }

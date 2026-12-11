@@ -213,6 +213,9 @@ export class TomaInventarioController {
                 artRows = await AppDataSource.query(
                     `SELECT TOP 1 a.Id, a.Codigo, a.Nombre, a.UbicacionId,
                             CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUSD,
+                            CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
+                            CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
+                            CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
                             CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema
                      FROM Articulos a
                      LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
@@ -224,6 +227,9 @@ export class TomaInventarioController {
                 artRows = await AppDataSource.query(
                     `SELECT TOP 1 a.Id, a.Codigo, a.Nombre, a.UbicacionId,
                             CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUSD,
+                            CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
+                            CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
+                            CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
                             CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema
                      FROM Articulos a
                      LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
@@ -297,6 +303,9 @@ export class TomaInventarioController {
                 diferencia,
                 impactoUSD,
                 ubicacionId: ubicacionFinal,
+                precioVentaUSD: Number(art.PrecioVentaUSD || 0),
+                precioVentaCOP: Number(art.PrecioVentaCOP || 0),
+                precioVentaVES: Number(art.PrecioVentaVES || 0),
             });
         } catch (error: any) {
             console.error("Error registrando conteo:", error?.message);
