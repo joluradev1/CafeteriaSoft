@@ -121,6 +121,9 @@ export class TomaInventarioController {
                         CAST(d.StockFisico AS FLOAT) AS StockFisico,
                         CAST(d.Diferencia AS FLOAT) AS Diferencia,
                         CAST(d.CostoUnitarioUSD AS FLOAT) AS CostoUnitarioUSD,
+                        CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
+                        CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
+                        CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
                         CAST(d.ImpactoUSD AS FLOAT) AS ImpactoUSD,
                         1 AS Contado,
                         d.FechaConteo
@@ -161,6 +164,9 @@ export class TomaInventarioController {
                     CASE WHEN d.Id IS NOT NULL THEN CAST(d.StockFisico AS FLOAT) ELSE NULL END AS StockFisico,
                     CASE WHEN d.Id IS NOT NULL THEN CAST(d.StockFisico - ISNULL(s.Existencia, 0) AS FLOAT) ELSE 0 END AS Diferencia,
                     CAST(ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) AS CostoUnitarioUSD,
+                    CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
+                    CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
+                    CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
                     CASE WHEN d.Id IS NOT NULL THEN CAST((d.StockFisico - ISNULL(s.Existencia, 0)) * ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) ELSE 0 END AS ImpactoUSD,
                     CASE WHEN d.Id IS NOT NULL THEN 1 ELSE 0 END AS Contado,
                     d.FechaConteo
@@ -443,6 +449,197 @@ export class TomaInventarioController {
             return res.json({ mensaje: "Toma de inventario cancelada." });
         } catch (error: any) {
             return res.status(500).json({ mensaje: "Error cancelando toma de inventario", error: error?.message });
+        }
+    };
+
+    /**
+     * Modo Super / Administrador en Toma de Inventario (PC o App Móvil):
+     * Permite corregir Nombre, Código de Barras, Precio de Venta (en USD/COP/VES) y Ubicación,
+     * y agrega automáticamente el artículo a EtiquetasPendientes para imprimir el reemplazo.
+     */
+    static corregirArticuloAdmin = async (req: Request, res: Response) => {
+        try {
+            const articuloId = Number(req.params.id);
+            if (!articuloId) return res.status(400).json({ mensaje: "ID de artículo inválido." });
+
+            const {
+                nombre,
+                codigo,
+                precioVenta,
+                monedaPrecio = "COP",
+                ubicacionId,
+                enviarEtiqueta = true,
+                cantidadEtiquetas = 1,
+            } = req.body;
+
+            const artRows = await AppDataSource.query(
+                `SELECT TOP 1 Id, Codigo, Nombre, PrecioVenta, PrecioVentaUSD, PrecioVentaCOP, PrecioVentaVES, UbicacionId
+                 FROM Articulos WHERE Id = @0`,
+                [articuloId]
+            );
+            if (!artRows || artRows.length === 0) {
+                return res.status(404).json({ mensaje: "Artículo no encontrado." });
+            }
+            const actual = artRows[0];
+
+            const nuevoNombre = nombre !== undefined && String(nombre).trim() !== ""
+                ? String(nombre).trim().toUpperCase()
+                : String(actual.Nombre);
+            const nuevoCodigo = codigo !== undefined && String(codigo).trim() !== ""
+                ? String(codigo).trim().toUpperCase()
+                : String(actual.Codigo);
+
+            // Validar código de barras único si cambió
+            if (nuevoCodigo !== String(actual.Codigo).toUpperCase()) {
+                const dup = await AppDataSource.query(
+                    `SELECT TOP 1 Id, Nombre FROM Articulos WHERE UPPER(Codigo) = UPPER(@0) AND Id <> @1`,
+                    [nuevoCodigo, articuloId]
+                );
+                if (dup && dup.length > 0) {
+                    return res.status(400).json({
+                        mensaje: `El código "${nuevoCodigo}" ya pertenece al artículo "${dup[0].Nombre}".`,
+                    });
+                }
+            }
+
+            // Tasas activas del sistema para sincronizar USD / COP / VES
+            const cfgRows = await AppDataSource.query(
+                `SELECT Clave, Valor FROM ConfiguracionSistema WHERE Clave IN ('TASA_COP', 'TASA_VES')`
+            );
+            const cfg: Record<string, number> = {};
+            for (const r of cfgRows || []) cfg[r.Clave] = parseFloat(r.Valor);
+            const tasaCOP = cfg["TASA_COP"] > 0 ? cfg["TASA_COP"] : 4000;
+            const tasaVES = cfg["TASA_VES"] > 0 ? cfg["TASA_VES"] : 820;
+
+            let precioUSD = Number(actual.PrecioVentaUSD ?? actual.PrecioVenta ?? 0);
+            let precioCOP = Number(actual.PrecioVentaCOP ?? 0);
+            let precioVES = Number(actual.PrecioVentaVES ?? 0);
+            let cambioPrecio = false;
+
+            if (precioVenta !== undefined && precioVenta !== null && String(precioVenta).trim() !== "") {
+                const pNum = Number(precioVenta);
+                if (isNaN(pNum) || pNum < 0) {
+                    return res.status(400).json({ mensaje: "El precio de venta debe ser un número válido." });
+                }
+                const mon = String(monedaPrecio || "COP").toUpperCase();
+                if (mon === "COP") {
+                    precioCOP = Math.round(pNum);
+                    precioUSD = Number((precioCOP / tasaCOP).toFixed(4));
+                    precioVES = Number((precioUSD * tasaVES).toFixed(2));
+                } else if (mon === "VES") {
+                    precioVES = Number(pNum.toFixed(2));
+                    precioUSD = Number((precioVES / tasaVES).toFixed(4));
+                    precioCOP = Math.round(precioUSD * tasaCOP);
+                } else {
+                    precioUSD = Number(pNum.toFixed(4));
+                    precioCOP = Math.round(precioUSD * tasaCOP);
+                    precioVES = Number((precioUSD * tasaVES).toFixed(2));
+                }
+                cambioPrecio = true;
+            }
+
+            const nuevaUbicacionId = ubicacionId !== undefined
+                ? (ubicacionId ? Number(ubicacionId) : null)
+                : actual.UbicacionId;
+
+            await AppDataSource.query(
+                `UPDATE Articulos
+                 SET Nombre = @0,
+                     Codigo = @1,
+                     PrecioVenta = @2,
+                     PrecioVentaUSD = @2,
+                     PrecioVentaCOP = @3,
+                     PrecioVentaVES = @4,
+                     UbicacionId = @5
+                 WHERE Id = @6`,
+                [nuevoNombre, nuevoCodigo, precioUSD, precioCOP, precioVES, nuevaUbicacionId, articuloId]
+            );
+
+            // Detectar cambios para construir motivo de etiqueta
+            const motivos: string[] = [];
+            if (nuevoNombre !== String(actual.Nombre).toUpperCase()) motivos.push("Descripción");
+            if (nuevoCodigo !== String(actual.Codigo).toUpperCase()) motivos.push("Código");
+            if (cambioPrecio) motivos.push("Precio");
+            const motivoFinal = motivos.length > 0
+                ? `Corrección Admin en Inventario (${motivos.join(", ")})`
+                : "Actualización de etiqueta desde Inventario";
+
+            const user = (req as any).user;
+            const usuarioNombre = user?.nombreCompleto || user?.usuario || "Admin";
+            const cantEtiq = Math.max(1, Math.round(Number(cantidadEtiquetas) || 1));
+
+            let etiquetaEncolada = false;
+            if (Boolean(enviarEtiqueta)) {
+                const existePend = await AppDataSource.query(
+                    `SELECT TOP 1 Id FROM EtiquetasPendientes WHERE ArticuloId = @0 AND Estado = 'PENDIENTE'`,
+                    [articuloId]
+                );
+                if (existePend && existePend.length > 0) {
+                    await AppDataSource.query(
+                        `UPDATE EtiquetasPendientes
+                         SET CantidadEtiquetas = @0, Motivo = @1, UsuarioNombre = @2, FechaRegistro = GETDATE()
+                         WHERE Id = @3`,
+                        [cantEtiq, motivoFinal, usuarioNombre, existePend[0].Id]
+                    );
+                } else {
+                    await AppDataSource.query(
+                        `INSERT INTO EtiquetasPendientes (ArticuloId, CantidadEtiquetas, Motivo, UsuarioNombre, Estado)
+                         VALUES (@0, @1, @2, @3, 'PENDIENTE')`,
+                        [articuloId, cantEtiq, motivoFinal, usuarioNombre]
+                    );
+                }
+                etiquetaEncolada = true;
+            }
+
+            await logAuditoria({
+                req,
+                modulo: "INVENTARIO",
+                accion: "CORRECCION_ADMIN_INVENTARIO",
+                entidad: "Articulos",
+                entidadId: articuloId,
+                estado: "OK",
+                httpStatus: 200,
+                payload: {
+                    anterior: {
+                        codigo: actual.Codigo,
+                        nombre: actual.Nombre,
+                        precioUSD: actual.PrecioVentaUSD,
+                        precioCOP: actual.PrecioVentaCOP,
+                    },
+                    nuevo: {
+                        codigo: nuevoCodigo,
+                        nombre: nuevoNombre,
+                        precioUSD,
+                        precioCOP,
+                        precioVES,
+                        ubicacionId: nuevaUbicacionId,
+                    },
+                    etiquetaEncolada,
+                    cantidadEtiquetas: cantEtiq,
+                },
+            });
+
+            return res.json({
+                mensaje: etiquetaEncolada
+                    ? `Artículo actualizado y enviado a Etiquetas por Reemplazo (${cantEtiq} etiq.).`
+                    : "Artículo actualizado correctamente.",
+                articulo: {
+                    Id: articuloId,
+                    Codigo: nuevoCodigo,
+                    Nombre: nuevoNombre,
+                    PrecioVentaUSD: precioUSD,
+                    PrecioVentaCOP: precioCOP,
+                    PrecioVentaVES: precioVES,
+                    UbicacionId: nuevaUbicacionId,
+                },
+                etiquetaEncolada,
+            });
+        } catch (error: any) {
+            console.error("Error en corregirArticuloAdmin:", error?.message);
+            return res.status(500).json({
+                mensaje: `Error al corregir artículo: ${error?.message || ""}`,
+                error: error?.message,
+            });
         }
     };
 }

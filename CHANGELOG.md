@@ -7,6 +7,21 @@ Todos los cambios relevantes del sistema se documentan en este archivo siguiendo
 
 ---
 
+## [1.3.0] - 2026-12-11
+
+### Agregado
+- **Modo Super / Administrador en App Móvil (`InventarioMovil-v1.3.0.apk`)**:
+  - Detecta automáticamente si el usuario es `ADMIN` / `ADMIN_CONFIG` y habilita el interruptor de **Modo Admin** durante la toma de inventario.
+  - Permite corregir en vivo **Descripción / Nombre**, **Código de Barras**, **Precio de Venta** (`COP`/`USD`/`VES` sincronizados) y **Ubicación Física**, enviando automáticamente el producto a la cola de **Etiquetas por Reemplazo** (`EtiquetasPendientes`).
+- **Pestaña "Por Reemplazo / Inventario" en Módulo de Etiquetas (`EtiquetasPage.tsx`)**:
+  - Impresión en bloque de etiquetas actualizadas durante el inventario y botón para marcar como impresas.
+  - Script SQL standalone: [`database/migracion_etiquetas_pendientes.sql`](./database/migracion_etiquetas_pendientes.sql).
+
+### Corregido
+- Corrección de consulta en `Stock` al aplicar Toma de Inventario y compatibilidad SQL Server en Reporte de Artículos en Cero.
+
+---
+
 ## [1.2.1] - 2026-12-10
 
 ### Mejorado

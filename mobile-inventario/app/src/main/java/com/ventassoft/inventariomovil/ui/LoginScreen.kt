@@ -94,7 +94,7 @@ fun LoginScreen(
                     color = Color(0xFF1E293B)
                 )
                 Text(
-                    text = "INVENTARIO MÓVIL • v1.2.0",
+                    text = "INVENTARIO MÓVIL • v1.3.0",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF64748B)

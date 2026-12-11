@@ -41,7 +41,8 @@ class ApiClient(context: Context) {
         val token = prefs.getString("jwt_token", null) ?: return null
         val usuario = prefs.getString("user_name", "") ?: ""
         val nombre = prefs.getString("user_fullname", usuario) ?: usuario
-        return UsuarioSession(token, usuario, nombre)
+        val esAdmin = prefs.getBoolean("user_is_admin", false)
+        return UsuarioSession(token, usuario, nombre, esAdmin)
     }
 
     fun saveSession(session: UsuarioSession) {
@@ -49,6 +50,7 @@ class ApiClient(context: Context) {
             .putString("jwt_token", session.token)
             .putString("user_name", session.usuario)
             .putString("user_fullname", session.nombreCompleto)
+            .putBoolean("user_is_admin", session.esAdmin)
             .apply()
     }
 
@@ -57,6 +59,7 @@ class ApiClient(context: Context) {
             .remove("jwt_token")
             .remove("user_name")
             .remove("user_fullname")
+            .remove("user_is_admin")
             .apply()
     }
 
@@ -137,7 +140,22 @@ class ApiClient(context: Context) {
                 val uObj = obj.optJSONObject("usuario")
                 val uName = uObj?.optString("usuario", usuario) ?: usuario
                 val fullName = uObj?.optString("nombreCompleto", uName)?.ifBlank { uName } ?: uName
-                val session = UsuarioSession(token, uName, fullName)
+
+                var esAdmin = false
+                val rolesArr = obj.optJSONArray("roles") ?: uObj?.optJSONArray("roles")
+                if (rolesArr != null) {
+                    for (i in 0 until rolesArr.length()) {
+                        if (rolesArr.optString(i).uppercase() == "ADMIN") esAdmin = true
+                    }
+                }
+                val permsArr = obj.optJSONArray("permisos") ?: uObj?.optJSONArray("permisos")
+                if (permsArr != null) {
+                    for (i in 0 until permsArr.length()) {
+                        if (permsArr.optString(i).uppercase() == "ADMIN_CONFIG") esAdmin = true
+                    }
+                }
+
+                val session = UsuarioSession(token, uName, fullName, esAdmin)
                 saveSession(session)
                 Result.success(session)
             }
@@ -274,6 +292,9 @@ class ApiClient(context: Context) {
                             stockFisico = if (o.isNull("StockFisico") || !contado) null else o.optDouble("StockFisico", 0.0),
                             diferencia = o.optDouble("Diferencia", 0.0),
                             costoUnitarioUSD = o.optDouble("CostoUnitarioUSD", 0.0),
+                            precioVentaUSD = o.optDouble("PrecioVentaUSD", 0.0),
+                            precioVentaCOP = o.optDouble("PrecioVentaCOP", 0.0),
+                            precioVentaVES = o.optDouble("PrecioVentaVES", 0.0),
                             impactoUSD = o.optDouble("ImpactoUSD", 0.0),
                             contado = contado
                         )
@@ -319,6 +340,71 @@ class ApiClient(context: Context) {
                         diferencia = o.optDouble("diferencia", 0.0),
                         impactoUSD = o.optDouble("impactoUSD", 0.0),
                         ubicacionId = if (o.isNull("ubicacionId")) null else o.optInt("ubicacionId")
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getMonedasConfig(): Result<MonedaConfig> = withContext(Dispatchers.IO) {
+        try {
+            client.newCall(buildRequest("/config/monedas")).execute().use { resp ->
+                val text = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}"))
+                val o = JSONObject(text)
+                Result.success(
+                    MonedaConfig(
+                        monedaDefecto = o.optString("monedaDefecto", "COP").uppercase(),
+                        tasaCOP = o.optDouble("tasaCOP", 4000.0),
+                        tasaVES = o.optDouble("tasaVES", 820.0)
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun corregirArticuloAdmin(
+        articuloId: Int,
+        nombre: String,
+        codigo: String,
+        precioVenta: Double?,
+        monedaPrecio: String,
+        ubicacionId: Int?,
+        enviarEtiqueta: Boolean,
+        cantidadEtiquetas: Int
+    ): Result<AdminEditResult> = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().apply {
+                put("nombre", nombre.trim().uppercase())
+                put("codigo", codigo.trim().uppercase())
+                if (precioVenta != null) {
+                    put("precioVenta", precioVenta)
+                    put("monedaPrecio", monedaPrecio.uppercase())
+                }
+                if (ubicacionId != null) put("ubicacionId", ubicacionId) else put("ubicacionId", JSONObject.NULL)
+                put("enviarEtiqueta", enviarEtiqueta)
+                put("cantidadEtiquetas", cantidadEtiquetas.coerceAtLeast(1))
+            }
+            client.newCall(buildRequest("/toma-inventario/articulo/$articuloId/admin", "PUT", body)).execute().use { resp ->
+                val text = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) return@withContext Result.failure(Exception(parseError(text, "Error al corregir artículo")))
+                val root = JSONObject(text)
+                val art = root.getJSONObject("articulo")
+                Result.success(
+                    AdminEditResult(
+                        mensaje = root.optString("mensaje", "Artículo actualizado"),
+                        articuloId = art.optInt("Id", articuloId),
+                        codigo = art.optString("Codigo", codigo),
+                        nombre = art.optString("Nombre", nombre),
+                        precioVentaUSD = art.optDouble("PrecioVentaUSD", 0.0),
+                        precioVentaCOP = art.optDouble("PrecioVentaCOP", 0.0),
+                        precioVentaVES = art.optDouble("PrecioVentaVES", 0.0),
+                        ubicacionId = if (art.isNull("UbicacionId")) null else art.optInt("UbicacionId"),
+                        etiquetaEncolada = root.optBoolean("etiquetaEncolada", false)
                     )
                 )
             }

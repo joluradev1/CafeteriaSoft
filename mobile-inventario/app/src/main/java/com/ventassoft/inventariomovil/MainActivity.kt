@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
                         CountingScreen(
                             apiClient = apiClient,
                             tomaId = activeTomaId!!,
+                            esAdmin = session!!.esAdmin,
                             ubicacionesIniciales = cachedUbicaciones,
                             onBack = { activeTomaId = null }
                         )

@@ -8,7 +8,14 @@ data class EmpresaInfo(
 data class UsuarioSession(
     val token: String,
     val usuario: String,
-    val nombreCompleto: String
+    val nombreCompleto: String,
+    val esAdmin: Boolean = false
+)
+
+data class MonedaConfig(
+    val monedaDefecto: String = "COP",
+    val tasaCOP: Double = 4000.0,
+    val tasaVES: Double = 820.0
 )
 
 data class Ubicacion(
@@ -53,8 +60,23 @@ data class TomaItem(
     val stockFisico: Double?,
     val diferencia: Double,
     val costoUnitarioUSD: Double,
+    val precioVentaUSD: Double = 0.0,
+    val precioVentaCOP: Double = 0.0,
+    val precioVentaVES: Double = 0.0,
     val impactoUSD: Double,
     val contado: Boolean
+)
+
+data class AdminEditResult(
+    val mensaje: String,
+    val articuloId: Int,
+    val codigo: String,
+    val nombre: String,
+    val precioVentaUSD: Double,
+    val precioVentaCOP: Double,
+    val precioVentaVES: Double,
+    val ubicacionId: Int?,
+    val etiquetaEncolada: Boolean
 )
 
 data class ConteoResult(

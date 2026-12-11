@@ -35,6 +35,7 @@ import kotlin.math.abs
 fun CountingScreen(
     apiClient: ApiClient,
     tomaId: Int,
+    esAdmin: Boolean = false,
     ubicacionesIniciales: List<Ubicacion>,
     onBack: () -> Unit
 ) {
@@ -44,6 +45,9 @@ fun CountingScreen(
     var toma by remember { mutableStateOf<TomaSesion?>(null) }
     var items by remember { mutableStateOf<List<TomaItem>>(emptyList()) }
     var ubicaciones by remember { mutableStateOf(ubicacionesIniciales) }
+    var monedaConfig by remember { mutableStateOf(MonedaConfig()) }
+    var modoAdminActivo by remember { mutableStateOf(esAdmin) }
+    var adminEditItem by remember { mutableStateOf<TomaItem?>(null) }
     var loading by remember { mutableStateOf(true) }
     var statusBanner by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // msg, isError
 
@@ -82,6 +86,7 @@ fun CountingScreen(
             if (ubicaciones.isEmpty()) {
                 apiClient.getUbicaciones().onSuccess { ubicaciones = it }
             }
+            apiClient.getMonedasConfig().onSuccess { monedaConfig = it }
             loading = false
         }
     }
@@ -196,6 +201,15 @@ fun CountingScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF151529)),
                 actions = {
+                    if (esAdmin && enProceso) {
+                        IconButton(onClick = { modoAdminActivo = !modoAdminActivo }) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = "Modo Admin",
+                                tint = if (modoAdminActivo) Color(0xFFFBBF24) else Color(0xFF94A3B8)
+                            )
+                        }
+                    }
                     if (enProceso) {
                         IconButton(onClick = { showCamera = !showCamera }) {
                             Icon(
@@ -247,7 +261,7 @@ fun CountingScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(165.dp),
-                            enabled = editingItem == null && !showApplyConfirm,
+                            enabled = editingItem == null && adminEditItem == null && !showApplyConfirm,
                             onBarcodeDetected = { code -> procesarCodigo(code) }
                         )
                     } else {
@@ -485,6 +499,23 @@ fun CountingScreen(
                             }
                         }
                     }
+
+                    if (esAdmin && modoAdminActivo) {
+                        HorizontalDivider(color = Color(0xFFE2E8F0))
+                        OutlinedButton(
+                            onClick = {
+                                val target = it
+                                editingItem = null
+                                adminEditItem = target
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB45309))
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Editar Precio / Nombre / Código (Admin)", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -515,6 +546,134 @@ fun CountingScreen(
             },
             dismissButton = {
                 TextButton(onClick = { editingItem = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    // Diálogo MODO ADMINISTRADOR: corregir Nombre, Código, Precio y enviar a cola de Etiquetas por Reemplazo
+    if (adminEditItem != null) {
+        val it = adminEditItem!!
+        var editNombre by remember(it.articuloId) { mutableStateOf(it.nombre) }
+        var editCodigo by remember(it.articuloId) { mutableStateOf(it.codigo) }
+        var editMoneda by remember(it.articuloId) { mutableStateOf(monedaConfig.monedaDefecto) }
+        val precioInicial = when (monedaConfig.monedaDefecto) {
+            "COP" -> if (it.precioVentaCOP > 0) it.precioVentaCOP.toLong().toString() else ""
+            "VES" -> if (it.precioVentaVES > 0) String.format("%.2f", it.precioVentaVES) else ""
+            else -> if (it.precioVentaUSD > 0) String.format("%.2f", it.precioVentaUSD) else ""
+        }
+        var editPrecio by remember(it.articuloId) { mutableStateOf(precioInicial) }
+        var enviarEtiqueta by remember(it.articuloId) { mutableStateOf(true) }
+        val cantSugerida = ((it.stockFisico ?: it.stockSistema).toInt()).coerceAtLeast(1)
+        var editCantEtiquetas by remember(it.articuloId) { mutableStateOf(cantSugerida.toString()) }
+        var guardandoAdmin by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!guardandoAdmin) adminEditItem = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color(0xFFD97706))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Corrección Admin", fontWeight = FontWeight.Black, fontSize = 16.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editNombre,
+                        onValueChange = { editNombre = it.uppercase() },
+                        label = { Text("Descripción / Nombre") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editCodigo,
+                        onValueChange = { editCodigo = it.uppercase() },
+                        label = { Text("Código de Barras") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("COP", "USD", "VES").forEach { mon ->
+                            FilterChip(
+                                selected = editMoneda == mon,
+                                onClick = {
+                                    editMoneda = mon
+                                    editPrecio = when (mon) {
+                                        "COP" -> if (it.precioVentaCOP > 0) it.precioVentaCOP.toLong().toString() else ""
+                                        "VES" -> if (it.precioVentaVES > 0) String.format("%.2f", it.precioVentaVES) else ""
+                                        else -> if (it.precioVentaUSD > 0) String.format("%.2f", it.precioVentaUSD) else ""
+                                    }
+                                },
+                                label = { Text(mon, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = editPrecio,
+                        onValueChange = { editPrecio = it },
+                        label = { Text("Precio de Venta ($editMoneda)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = enviarEtiqueta, onCheckedChange = { enviarEtiqueta = it })
+                        Text("Dejar etiqueta lista para reemplazo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (enviarEtiqueta) {
+                        OutlinedTextField(
+                            value = editCantEtiquetas,
+                            onValueChange = { editCantEtiquetas = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Cantidad de etiquetas a imprimir") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !guardandoAdmin && editNombre.isNotBlank() && editCodigo.isNotBlank(),
+                    onClick = {
+                        guardandoAdmin = true
+                        val pVal = editPrecio.replace(",", ".").toDoubleOrNull()
+                        val cEtiq = editCantEtiquetas.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                        scope.launch {
+                            apiClient.corregirArticuloAdmin(
+                                articuloId = it.articuloId,
+                                nombre = editNombre,
+                                codigo = editCodigo,
+                                precioVenta = pVal,
+                                monedaPrecio = editMoneda,
+                                ubicacionId = it.ubicacionId,
+                                enviarEtiqueta = enviarEtiqueta,
+                                cantidadEtiquetas = cEtiq
+                            ).onSuccess { res ->
+                                items = items.map { row ->
+                                    if (row.articuloId == res.articuloId) {
+                                        row.copy(
+                                            nombre = res.nombre,
+                                            codigo = res.codigo,
+                                            precioVentaUSD = res.precioVentaUSD,
+                                            precioVentaCOP = res.precioVentaCOP,
+                                            precioVentaVES = res.precioVentaVES
+                                        )
+                                    } else row
+                                }
+                                statusBanner = Pair("✓ ${res.mensaje}", false)
+                                adminEditItem = null
+                            }.onFailure { err ->
+                                statusBanner = Pair(err.message ?: "Error al corregir artículo", true)
+                            }
+                            guardandoAdmin = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                ) { Text(if (guardandoAdmin) "Guardando..." else "Guardar y Encolar") }
+            },
+            dismissButton = {
+                TextButton(enabled = !guardandoAdmin, onClick = { adminEditItem = null }) { Text("Cancelar") }
             }
         )
     }

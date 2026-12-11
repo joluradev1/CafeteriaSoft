@@ -100,6 +100,7 @@ routes.get("/toma-inventario/:id", requireAuth, requirePermiso(["INVENTARIO", "A
 routes.post("/toma-inventario/:id/contar", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.registrarConteo);
 routes.post("/toma-inventario/:id/aplicar", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.aplicarToma);
 routes.delete("/toma-inventario/:id", requireAuth, requirePermiso(["INVENTARIO", "ADMIN_CONFIG"]), TomaInventarioController.cancelarToma);
+routes.put("/toma-inventario/articulo/:id/admin", requireAuth, requirePermiso(["ADMIN_CONFIG"]), TomaInventarioController.corregirArticuloAdmin);
 
 
 // --- PROVEEDORES ---
@@ -152,6 +153,9 @@ routes.get("/clientes/cedula/:cedula", requireAuth, requirePermiso(["VENTAS"]), 
 routes.get("/etiquetas/inventario", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS"]), EtiquetaController.getInventario);
 routes.get("/etiquetas/compras", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS"]), EtiquetaController.getCompras);
 routes.get("/etiquetas/compras/:id", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS"]), EtiquetaController.getCompraDetalle);
+routes.get("/etiquetas/pendientes", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS", "ADMIN_CONFIG"]), EtiquetaController.getPendientes);
+routes.post("/etiquetas/pendientes/marcar-impresas", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS", "ADMIN_CONFIG"]), EtiquetaController.marcarPendientesImpresas);
+routes.delete("/etiquetas/pendientes/:id", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS", "ADMIN_CONFIG"]), EtiquetaController.eliminarPendiente);
 
 // --- CAFETERÍA, HELADERÍA Y REPOSTERÍA (RECETAS, PRODUCCIÓN Y MERMAS) ---
 routes.get("/cafeteria/recetas", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS", "VENTAS", "ADMIN_CONFIG"]), CafeteriaController.getRecetasResumen);

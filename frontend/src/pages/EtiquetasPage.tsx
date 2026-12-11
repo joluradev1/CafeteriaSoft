@@ -42,6 +42,8 @@ interface ArticleLabel {
   codigoDrogueria?: string;
   proveedorNombre?: string;
   facturaNumero?: string;
+  articuloIdReal?: number;
+  motivoReemplazo?: string;
   selected: boolean;
   cantidad: number;
 }
@@ -128,7 +130,8 @@ export const EtiquetasPage = () => {
     tasaBRL,
   } = useCurrency();
 
-  const [sourceTab, setSourceTab] = useState<'inventario' | 'compras'>('inventario');
+  const [sourceTab, setSourceTab] = useState<'inventario' | 'compras' | 'pendientes'>('inventario');
+  const [pendientesCount, setPendientesCount] = useState<number>(0);
   const [monedaEtiqueta, setMonedaEtiqueta] = useState<MonedaTipo>(monedaDefecto || 'USD');
   const [monedaSecundaria, setMonedaSecundaria] = useState<string>('NONE');
 
@@ -400,9 +403,76 @@ export const EtiquetasPage = () => {
     }
   };
 
+  // Cargar cola de etiquetas pendientes de reemplazo (desde Modo Admin en Inventario)
+  const loadPendientes = async (soloConteo = false) => {
+    if (!soloConteo) setLoading(true);
+    try {
+      const res = await api.get('/etiquetas/pendientes');
+      const rawData = Array.isArray(res.data) ? res.data : [];
+      setPendientesCount(rawData.length);
+      if (soloConteo) return;
+
+      const mapped: ArticleLabel[] = rawData.map((item: any) => {
+        const saleUSD = Number(item.PrecioVentaUSD || item.PrecioVenta || 0);
+        const pCOP = item.PrecioVentaCOP ? Number(item.PrecioVentaCOP) : saleUSD * rateCOP;
+        const pVES = item.PrecioVentaVES ? Number(item.PrecioVentaVES) : saleUSD * rateVES;
+        const pBRL = saleUSD * rateBRL;
+        return {
+          id: `pend-${item.PendienteId || item.Id}`,
+          articuloIdReal: Number(item.Id),
+          code: item.CodigoBarra || item.Codigo || '',
+          description: item.Descripcion || item.Nombre || '',
+          costUSD: Number(item.CostoCompraUSD || item.CostoCompra || 0),
+          salePriceUSD: saleUSD,
+          priceCOP: pCOP,
+          priceVES: pVES,
+          priceBRL: pBRL,
+          country: 'COL',
+          fechaEntrada: item.FechaEntrada || '',
+          fechaVencimiento: item.FechaVencimiento || '',
+          codigoDrogueria: '',
+          proveedorNombre: item.ProveedorNombre || '',
+          motivoReemplazo: item.Motivo || 'Corrección en Inventario',
+          selected: true,
+          cantidad: Math.max(1, parseInt(item.Cantidad) || 1),
+        };
+      });
+      setArticles(mapped);
+      showMsg(
+        mapped.length > 0
+          ? `Se cargaron ${mapped.length} etiqueta(s) pendientes por reemplazo.`
+          : 'No hay etiquetas pendientes por reemplazo en este momento.',
+        'success'
+      );
+    } catch (err) {
+      console.error('Error cargando etiquetas pendientes:', err);
+      if (!soloConteo) showMsg('Error al cargar etiquetas pendientes de reemplazo.', 'error');
+    } finally {
+      if (!soloConteo) setLoading(false);
+    }
+  };
+
+  const marcarPendientesImpresas = async (soloSeleccionadas: boolean) => {
+    try {
+      const ids = soloSeleccionadas
+        ? articles.filter((a) => a.selected && a.articuloIdReal).map((a) => a.articuloIdReal)
+        : [];
+      if (soloSeleccionadas && ids.length === 0) {
+        showMsg('Selecciona al menos un artículo para marcar como impreso.', 'error');
+        return;
+      }
+      await api.post('/etiquetas/pendientes/marcar-impresas', { ids });
+      showMsg('Etiquetas marcadas como impresas y retiradas de la cola.', 'success');
+      await loadPendientes(false);
+    } catch (err) {
+      showMsg('No se pudo actualizar la cola de etiquetas.', 'error');
+    }
+  };
+
   useEffect(() => {
     loadInventario();
     loadPurchasesList();
+    loadPendientes(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1142,7 +1212,67 @@ export const EtiquetasPage = () => {
             <Truck size={16} />
             Por Factura de Compra
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSourceTab('pendientes');
+              loadPendientes(false);
+            }}
+            className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+              sourceTab === 'pendientes'
+                ? 'bg-amber-600 text-white shadow-md shadow-amber-600/20'
+                : pendientesCount > 0
+                ? 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            <Tag size={16} />
+            Por Reemplazo / Inventario
+            {pendientesCount > 0 && (
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                sourceTab === 'pendientes' ? 'bg-white text-amber-700' : 'bg-amber-600 text-white'
+              }`}>
+                {pendientesCount}
+              </span>
+            )}
+          </button>
         </div>
+
+        {/* BARRA DE ACCIONES DE COLA DE REEMPLAZO */}
+        {sourceTab === 'pendientes' && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-amber-900">
+              <strong className="font-black">Cola de Etiquetas Actualizadas en Inventario:</strong>{' '}
+              Aquí aparecen automáticamente los artículos cuyo precio, descripción o código fue corregido en Modo Admin.
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => loadPendientes(false)}
+                className="px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw size={13} /> Actualizar
+              </button>
+              <button
+                type="button"
+                onClick={() => marcarPendientesImpresas(true)}
+                disabled={articles.length === 0}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40"
+              >
+                ✓ Marcar Seleccionadas como Impresas
+              </button>
+              <button
+                type="button"
+                onClick={() => marcarPendientesImpresas(false)}
+                disabled={articles.length === 0}
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40"
+              >
+                Limpiar Cola
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* CONTENIDO SEGÚN LA PESTAÑA COMPRAS (SELECCIÓN MÚLTIPLE DE FACTURAS) */}
         {sourceTab === 'compras' && (
