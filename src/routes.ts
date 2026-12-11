@@ -147,6 +147,7 @@ routes.get("/reportes/ventas-diarias", requireAuth, requirePermiso(["REPORTE_VEN
 routes.get("/reportes/articulos-en-cero", requireAuth, requirePermiso(["INVENTARIO", "COMPRAS", "REPORTE_VENTAS_DIARIAS", "ADMIN_CONFIG"]), ReporteController.getArticulosEnCero);
 routes.post("/reportes/guardar-archivo", requireAuth, ReporteController.guardarArchivoReporte);
 
+routes.get("/clientes/buscar", requireAuth, requirePermiso(["VENTAS", "HISTORIAL_FACTURAS", "ADMIN_CONFIG"]), ClienteController.buscar);
 routes.get("/clientes/cedula/:cedula", requireAuth, requirePermiso(["VENTAS"]), ClienteController.getByCedula);
 
 // --- ETIQUETAS DE PRECIOS ---

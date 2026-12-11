@@ -31,7 +31,8 @@ export function requirePermiso(permisos: string[]) {
         const user = (req as any).user as JwtPayload | undefined;
         const userPermisos = (user?.permisos || []).map((p) => String(p).toUpperCase());
         const userRoles = (user?.roles || []).map((r) => String(r).toUpperCase());
-        const esAdmin = userRoles.includes("ADMIN") || userPermisos.includes("ADMIN_CONFIG");
+        const esMaster = userRoles.includes("MASTER");
+        const esAdmin = esMaster || userRoles.includes("ADMIN") || userPermisos.includes("ADMIN_CONFIG");
         const tiene = esAdmin || permisos.some((p) => userPermisos.includes(String(p).toUpperCase()));
         if (!tiene) {
             return res.status(403).json({ mensaje: "Acceso denegado: se requieren permisos de administrador." });

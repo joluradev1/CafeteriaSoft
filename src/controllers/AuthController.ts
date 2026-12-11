@@ -22,6 +22,20 @@ export class AuthController {
             [usuarioId]
         );
 
+        const roleList = (roles || []).map((x: any) => String(x.Nombre));
+        const isMaster = roleList.some((r: string) => r.toUpperCase() === "MASTER");
+
+        if (isMaster) {
+            const todosPermisos = await AppDataSource.query(`SELECT DISTINCT Codigo FROM Permisos`);
+            const allCodes = new Set<string>((todosPermisos || []).map((x: any) => String(x.Codigo)));
+            allCodes.add("ADMIN_CONFIG");
+            allCodes.add("MASTER");
+            return {
+                roles: roleList,
+                permisos: Array.from(allCodes),
+            };
+        }
+
         const permisos = await AppDataSource.query(
             `
             SELECT DISTINCT p.Codigo
@@ -35,7 +49,7 @@ export class AuthController {
         );
 
         return {
-            roles: (roles || []).map((x: any) => x.Nombre as string),
+            roles: roleList,
             permisos: (permisos || []).map((x: any) => x.Codigo as string),
         };
     };

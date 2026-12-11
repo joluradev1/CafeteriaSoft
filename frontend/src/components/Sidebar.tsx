@@ -57,6 +57,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { auth } = useAuth();
   const { empresa } = useEmpresa();
   const permisos = auth?.permisos || [];
+  const roles = (auth?.roles || []).map((r: string) => String(r).toUpperCase());
+  const esMaster = roles.includes('MASTER');
 
   const categories: NavCategory[] = [
     {
@@ -223,6 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="py-4 px-3 overflow-y-auto max-h-[calc(100vh-130px)] space-y-6">
             {categories.map((cat, idx) => {
               const visibleItems = cat.items.filter((item) => {
+                if (esMaster) return true;
                 if (Array.isArray(item.permiso)) {
                   return item.permiso.some((p) => permisos.includes(p));
                 }

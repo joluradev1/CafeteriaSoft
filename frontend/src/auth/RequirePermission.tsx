@@ -7,7 +7,7 @@ export function RequirePermission({ code, children }: { code: string | string[];
   const permisos = (auth?.permisos || []).map(p => String(p).toUpperCase());
   const roles = (auth?.roles || []).map(r => String(r).toUpperCase());
   const codes = Array.isArray(code) ? code.map(c => String(c).toUpperCase()) : [String(code).toUpperCase()];
-  const ok = roles.includes('ADMIN') || permisos.includes('ADMIN_CONFIG') || codes.some(c => permisos.includes(c));
+  const ok = roles.includes('MASTER') || roles.includes('ADMIN') || permisos.includes('ADMIN_CONFIG') || codes.some(c => permisos.includes(c));
   if (!ok) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

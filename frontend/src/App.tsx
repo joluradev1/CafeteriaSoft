@@ -27,7 +27,7 @@ function HomeRedirect() {
   const { auth } = useAuth();
   const permisos = auth?.permisos || [];
   const roles = (auth?.roles || []).map((r: string) => String(r).toUpperCase());
-  const esAdmin = roles.includes('ADMIN') || permisos.includes('ADMIN_CONFIG');
+  const esAdmin = roles.includes('MASTER') || roles.includes('ADMIN') || permisos.includes('ADMIN_CONFIG');
 
   // Administradores y usuarios con acceso al Dashboard entran directamente al Dashboard
   if (esAdmin || permisos.includes('DASHBOARD')) return <Navigate to="/dashboard" replace />;
