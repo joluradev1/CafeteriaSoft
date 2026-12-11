@@ -297,6 +297,7 @@ class ApiClient(context: Context) {
                             precioVentaUSD = o.optDouble("PrecioVentaUSD", 0.0),
                             precioVentaCOP = o.optDouble("PrecioVentaCOP", 0.0),
                             precioVentaVES = o.optDouble("PrecioVentaVES", 0.0),
+                            fechaVencimiento = if (o.isNull("FechaVencimiento")) null else o.optString("FechaVencimiento").ifBlank { null },
                             impactoUSD = o.optDouble("ImpactoUSD", 0.0),
                             contado = contado
                         )
@@ -316,7 +317,11 @@ class ApiClient(context: Context) {
         cantidad: Double,
         modo: String = "SUMAR",
         ubicacionId: Int? = null,
-        enviarUbicacion: Boolean = false
+        enviarUbicacion: Boolean = false,
+        fechaVencimiento: String? = null,
+        enviarFechaVencimiento: Boolean = false,
+        generarEtiqueta: Boolean = false,
+        cantidadEtiquetas: Int? = null
     ): Result<ConteoResult> = withContext(Dispatchers.IO) {
         try {
             val body = JSONObject().apply {
@@ -326,6 +331,15 @@ class ApiClient(context: Context) {
                 put("modo", modo)
                 if (enviarUbicacion) {
                     if (ubicacionId != null) put("ubicacionId", ubicacionId) else put("ubicacionId", JSONObject.NULL)
+                }
+                if (enviarFechaVencimiento) {
+                    if (!fechaVencimiento.isNullOrBlank()) put("fechaVencimiento", fechaVencimiento.trim()) else put("fechaVencimiento", "")
+                }
+                if (generarEtiqueta) {
+                    put("generarEtiqueta", true)
+                    if (cantidadEtiquetas != null && cantidadEtiquetas > 0) {
+                        put("cantidadEtiquetas", cantidadEtiquetas)
+                    }
                 }
             }
             client.newCall(buildRequest("/toma-inventario/$tomaId/contar", "POST", body)).execute().use { resp ->
@@ -344,7 +358,9 @@ class ApiClient(context: Context) {
                         ubicacionId = if (o.isNull("ubicacionId")) null else o.optInt("ubicacionId"),
                         precioVentaUSD = o.optDouble("precioVentaUSD", 0.0),
                         precioVentaCOP = o.optDouble("precioVentaCOP", 0.0),
-                        precioVentaVES = o.optDouble("precioVentaVES", 0.0)
+                        precioVentaVES = o.optDouble("precioVentaVES", 0.0),
+                        fechaVencimiento = if (o.isNull("fechaVencimiento")) null else o.optString("fechaVencimiento").ifBlank { null },
+                        etiquetaEncolada = o.optBoolean("etiquetaEncolada", false)
                     )
                 )
             }
@@ -379,6 +395,7 @@ class ApiClient(context: Context) {
         precioVenta: Double?,
         monedaPrecio: String,
         ubicacionId: Int?,
+        fechaVencimiento: String? = null,
         enviarEtiqueta: Boolean,
         cantidadEtiquetas: Int
     ): Result<AdminEditResult> = withContext(Dispatchers.IO) {
@@ -391,6 +408,7 @@ class ApiClient(context: Context) {
                     put("monedaPrecio", monedaPrecio.uppercase())
                 }
                 if (ubicacionId != null) put("ubicacionId", ubicacionId) else put("ubicacionId", JSONObject.NULL)
+                if (fechaVencimiento != null) put("fechaVencimiento", fechaVencimiento.trim())
                 put("enviarEtiqueta", enviarEtiqueta)
                 put("cantidadEtiquetas", cantidadEtiquetas.coerceAtLeast(1))
             }
@@ -409,6 +427,7 @@ class ApiClient(context: Context) {
                         precioVentaCOP = art.optDouble("PrecioVentaCOP", 0.0),
                         precioVentaVES = art.optDouble("PrecioVentaVES", 0.0),
                         ubicacionId = if (art.isNull("UbicacionId")) null else art.optInt("UbicacionId"),
+                        fechaVencimiento = if (art.isNull("FechaVencimiento")) null else art.optString("FechaVencimiento").ifBlank { null },
                         etiquetaEncolada = root.optBoolean("etiquetaEncolada", false)
                     )
                 )

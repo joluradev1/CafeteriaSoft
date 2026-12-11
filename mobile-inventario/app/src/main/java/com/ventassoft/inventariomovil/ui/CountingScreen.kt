@@ -9,9 +9,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -113,6 +115,7 @@ fun CountingScreen(
                         impactoUSD = res.impactoUSD,
                         ubicacionId = res.ubicacionId,
                         ubicacionNombre = ubiNom,
+                        fechaVencimiento = res.fechaVencimiento ?: it.fechaVencimiento,
                         contado = true
                     )
                 } else it
@@ -458,6 +461,11 @@ fun CountingScreen(
             val hasSaved = draftUbiByArticulo?.first == it.articuloId
             mutableStateOf(if (hasSaved) draftUbiByArticulo?.second else it.ubicacionId)
         }
+        var fechaVencText by remember(it.articuloId) {
+            mutableStateOf(isoToDisplayDate(it.fechaVencimiento))
+        }
+        var generarEtiquetaCheck by remember(it.articuloId) { mutableStateOf(false) }
+        var cantEtiquetasText by remember(it.articuloId) { mutableStateOf("") }
         var ubiExpanded by remember { mutableStateOf(false) }
 
         AlertDialog(
@@ -473,7 +481,10 @@ fun CountingScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (!ocultarSistema) {
                         Text("Stock en Sistema: ${formatQty(it.stockSistema)}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF334155))
                     }
@@ -536,6 +547,55 @@ fun CountingScreen(
                         }
                     }
 
+                    // Fecha de Vencimiento editable (formato DD/MM/AAAA)
+                    OutlinedTextField(
+                        value = fechaVencText,
+                        onValueChange = { fechaVencText = it },
+                        label = { Text("Fecha Vencimiento (DD/MM/AAAA)") },
+                        placeholder = { Text("Ej: 31/12/2027 (vacío = sin fecha)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // Checkbox para generar etiqueta a voluntad (productos sin etiqueta)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (generarEtiquetaCheck) Color(0xFFECFDF5) else Color(0xFFF8FAFC),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { generarEtiquetaCheck = !generarEtiquetaCheck }
+                            ) {
+                                Checkbox(
+                                    checked = generarEtiquetaCheck,
+                                    onCheckedChange = { generarEtiquetaCheck = it }
+                                )
+                                Text(
+                                    text = "Generar etiqueta para este artículo",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (generarEtiquetaCheck) Color(0xFF065F46) else Color(0xFF334155)
+                                )
+                            }
+                            if (generarEtiquetaCheck) {
+                                OutlinedTextField(
+                                    value = cantEtiquetasText,
+                                    onValueChange = { cantEtiquetasText = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Cant. etiquetas (vacío = cant. contada)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (esAdmin && modoAdminActivo) {
                         HorizontalDivider(color = Color(0xFFE2E8F0))
                         OutlinedButton(
@@ -562,6 +622,9 @@ fun CountingScreen(
                     onClick = {
                         val parsed = qtyText.replace(",", ".").toDoubleOrNull()
                         if (parsed != null && parsed >= 0.0) {
+                            val fvOriginalDisplay = isoToDisplayDate(it.fechaVencimiento)
+                            val cambioFv = fechaVencText.trim() != fvOriginalDisplay.trim()
+                            val cantEtiqFinal = cantEtiquetasText.toIntOrNull() ?: parsed.toInt().coerceAtLeast(1)
                             scope.launch {
                                 apiClient.registrarConteo(
                                     tomaId = tomaId,
@@ -569,10 +632,15 @@ fun CountingScreen(
                                     cantidad = parsed,
                                     modo = "FIJAR",
                                     ubicacionId = selUbiId,
-                                    enviarUbicacion = true
+                                    enviarUbicacion = true,
+                                    fechaVencimiento = fechaVencText.trim(),
+                                    enviarFechaVencimiento = cambioFv,
+                                    generarEtiqueta = generarEtiquetaCheck,
+                                    cantidadEtiquetas = if (generarEtiquetaCheck) cantEtiqFinal else null
                                 ).onSuccess { res ->
                                     actualizarItemLocal(res)
-                                    statusBanner = Pair("✓ ${res.nombre} actualizado a ${formatQty(res.stockFisico)}", false)
+                                    val etiqMsg = if (res.etiquetaEncolada) " + Etiqueta encolada" else ""
+                                    statusBanner = Pair("✓ ${res.nombre} actualizado a ${formatQty(res.stockFisico)}$etiqMsg", false)
                                     draftQtyByArticulo = null
                                     draftUbiByArticulo = null
                                     editingItem = null
@@ -611,6 +679,7 @@ fun CountingScreen(
             else -> if (it.precioVentaUSD > 0) String.format("%.2f", it.precioVentaUSD) else ""
         }
         var editPrecio by remember(it.articuloId) { mutableStateOf(precioInicial) }
+        var editFechaVenc by remember(it.articuloId) { mutableStateOf(isoToDisplayDate(it.fechaVencimiento)) }
         var enviarEtiqueta by remember(it.articuloId) { mutableStateOf(true) }
         val cantSugerida = ((qtyBorradorNum ?: it.stockFisico ?: it.stockSistema).toInt()).coerceAtLeast(1)
         var editCantEtiquetas by remember(it.articuloId) { mutableStateOf(cantSugerida.toString()) }
@@ -632,7 +701,10 @@ fun CountingScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(
                         value = editNombre,
                         onValueChange = { editNombre = it.uppercase() },
@@ -671,6 +743,14 @@ fun CountingScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = editFechaVenc,
+                        onValueChange = { editFechaVenc = it },
+                        label = { Text("Fecha Vencimiento (DD/MM/AAAA)") },
+                        placeholder = { Text("Ej: 31/12/2027") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = enviarEtiqueta, onCheckedChange = { enviarEtiqueta = it })
                         Text("Dejar etiqueta lista para reemplazo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -702,6 +782,7 @@ fun CountingScreen(
                                 precioVenta = pVal,
                                 monedaPrecio = editMoneda,
                                 ubicacionId = ubiBorrador,
+                                fechaVencimiento = editFechaVenc.trim(),
                                 enviarEtiqueta = enviarEtiqueta,
                                 cantidadEtiquetas = cEtiq
                             ).onSuccess { res ->
@@ -712,7 +793,8 @@ fun CountingScreen(
                                     precioVentaCOP = res.precioVentaCOP,
                                     precioVentaVES = res.precioVentaVES,
                                     ubicacionId = res.ubicacionId,
-                                    ubicacionNombre = ubicaciones.firstOrNull { u -> u.id == res.ubicacionId }?.nombre ?: it.ubicacionNombre
+                                    ubicacionNombre = ubicaciones.firstOrNull { u -> u.id == res.ubicacionId }?.nombre ?: it.ubicacionNombre,
+                                    fechaVencimiento = res.fechaVencimiento
                                 )
                                 items = items.map { row ->
                                     if (row.articuloId == res.articuloId) updatedItem else row
@@ -776,6 +858,15 @@ fun CountingScreen(
 
 private fun formatQty(v: Double): String {
     return if (v % 1.0 == 0.0) v.toLong().toString() else String.format("%.2f", v)
+}
+
+private fun isoToDisplayDate(iso: String?): String {
+    if (iso.isNullOrBlank()) return ""
+    val clean = iso.trim().take(10)
+    val parts = clean.split("-")
+    return if (parts.size == 3 && parts[0].length == 4) {
+        "${parts[2]}/${parts[1]}/${parts[0]}"
+    } else clean
 }
 
 private fun formatPrecioDisplay(usd: Double, cop: Double, ves: Double, cfg: MonedaConfig): String {

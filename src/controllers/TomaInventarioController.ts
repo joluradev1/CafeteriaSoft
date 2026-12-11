@@ -124,6 +124,7 @@ export class TomaInventarioController {
                         CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
                         CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
                         CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
+                        CONVERT(VARCHAR(10), a.FechaVencimiento, 23) AS FechaVencimiento,
                         CAST(d.ImpactoUSD AS FLOAT) AS ImpactoUSD,
                         1 AS Contado,
                         d.FechaConteo
@@ -167,6 +168,7 @@ export class TomaInventarioController {
                     CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
                     CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
                     CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
+                    CONVERT(VARCHAR(10), a.FechaVencimiento, 23) AS FechaVencimiento,
                     CASE WHEN d.Id IS NOT NULL THEN CAST((d.StockFisico - ISNULL(s.Existencia, 0)) * ISNULL(a.CostoCompraUSD, ISNULL(a.CostoCompra, 0)) AS FLOAT) ELSE 0 END AS ImpactoUSD,
                     CASE WHEN d.Id IS NOT NULL THEN 1 ELSE 0 END AS Contado,
                     d.FechaConteo
@@ -190,7 +192,16 @@ export class TomaInventarioController {
     static registrarConteo = async (req: Request, res: Response) => {
         try {
             const tomaId = Number(req.params.id);
-            const { articuloId, codigo, cantidad, modo = "FIJAR", ubicacionId } = req.body;
+            const {
+                articuloId,
+                codigo,
+                cantidad,
+                modo = "FIJAR",
+                ubicacionId,
+                fechaVencimiento,
+                generarEtiqueta = false,
+                cantidadEtiquetas,
+            } = req.body;
             const cantNum = Number(cantidad);
 
             if (!tomaId || (!articuloId && !codigo) || isNaN(cantNum) || cantNum < 0) {
@@ -216,6 +227,7 @@ export class TomaInventarioController {
                             CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
                             CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
                             CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
+                            CONVERT(VARCHAR(10), a.FechaVencimiento, 23) AS FechaVencimiento,
                             CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema
                      FROM Articulos a
                      LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
@@ -230,6 +242,7 @@ export class TomaInventarioController {
                             CAST(ISNULL(a.PrecioVentaUSD, ISNULL(a.PrecioVenta, 0)) AS FLOAT) AS PrecioVentaUSD,
                             CAST(ISNULL(a.PrecioVentaCOP, 0) AS FLOAT) AS PrecioVentaCOP,
                             CAST(ISNULL(a.PrecioVentaVES, 0) AS FLOAT) AS PrecioVentaVES,
+                            CONVERT(VARCHAR(10), a.FechaVencimiento, 23) AS FechaVencimiento,
                             CAST(ISNULL(s.Existencia, 0) AS FLOAT) AS StockSistema
                      FROM Articulos a
                      LEFT JOIN Stock s ON s.ArticuloId = a.Id AND s.AlmacenId = @1
@@ -251,6 +264,31 @@ export class TomaInventarioController {
             if (ubicacionId !== undefined) {
                 ubicacionFinal = ubicacionId ? Number(ubicacionId) : null;
                 await AppDataSource.query(`UPDATE Articulos SET UbicacionId = @0 WHERE Id = @1`, [ubicacionFinal, art.Id]);
+            }
+
+            // Si se envió Fecha de Vencimiento desde el conteo, actualizarla en Articulos (acepta YYYY-MM-DD o DD/MM/YYYY)
+            let fechaVencFinal: string | null = art.FechaVencimiento || null;
+            if (fechaVencimiento !== undefined) {
+                const rawFv = String(fechaVencimiento || "").trim();
+                if (!rawFv) {
+                    fechaVencFinal = null;
+                    await AppDataSource.query(`UPDATE Articulos SET FechaVencimiento = NULL WHERE Id = @0`, [art.Id]);
+                } else {
+                    let isoDate: string | null = null;
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(rawFv)) {
+                        isoDate = rawFv;
+                    } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(rawFv)) {
+                        const [dd, mm, yyyy] = rawFv.split("/");
+                        isoDate = `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+                    }
+                    if (isoDate) {
+                        fechaVencFinal = isoDate;
+                        await AppDataSource.query(
+                            `UPDATE Articulos SET FechaVencimiento = CAST(@0 AS DATE) WHERE Id = @1`,
+                            [isoDate, art.Id]
+                        );
+                    }
+                }
             }
 
             const existingRows = await AppDataSource.query(
@@ -294,6 +332,34 @@ export class TomaInventarioController {
                 [tomaId]
             );
 
+            // Si el usuario marcó el checkbox "Generar etiqueta" desde el conteo, encolar en EtiquetasPendientes
+            let etiquetaEncolada = false;
+            if (Boolean(generarEtiqueta)) {
+                const cantEtiq = Math.max(1, Math.round(Number(cantidadEtiquetas || stockFisicoFinal || 1)));
+                const user = (req as any).user;
+                const usuarioNombre = user?.nombreCompleto || user?.usuario || "Inventario";
+                const motivoEtiq = "Etiqueta solicitada en Toma de Inventario";
+                const existePend = await AppDataSource.query(
+                    `SELECT TOP 1 Id FROM EtiquetasPendientes WHERE ArticuloId = @0 AND Estado = 'PENDIENTE'`,
+                    [art.Id]
+                );
+                if (existePend && existePend.length > 0) {
+                    await AppDataSource.query(
+                        `UPDATE EtiquetasPendientes
+                         SET CantidadEtiquetas = @0, Motivo = @1, UsuarioNombre = @2, FechaRegistro = GETDATE()
+                         WHERE Id = @3`,
+                        [cantEtiq, motivoEtiq, usuarioNombre, existePend[0].Id]
+                    );
+                } else {
+                    await AppDataSource.query(
+                        `INSERT INTO EtiquetasPendientes (ArticuloId, CantidadEtiquetas, Motivo, UsuarioNombre, Estado)
+                         VALUES (@0, @1, @2, @3, 'PENDIENTE')`,
+                        [art.Id, cantEtiq, motivoEtiq, usuarioNombre]
+                    );
+                }
+                etiquetaEncolada = true;
+            }
+
             return res.json({
                 articuloId: art.Id,
                 codigo: art.Codigo,
@@ -306,6 +372,8 @@ export class TomaInventarioController {
                 precioVentaUSD: Number(art.PrecioVentaUSD || 0),
                 precioVentaCOP: Number(art.PrecioVentaCOP || 0),
                 precioVentaVES: Number(art.PrecioVentaVES || 0),
+                fechaVencimiento: fechaVencFinal,
+                etiquetaEncolada,
             });
         } catch (error: any) {
             console.error("Error registrando conteo:", error?.message);
@@ -477,12 +545,14 @@ export class TomaInventarioController {
                 precioVenta,
                 monedaPrecio = "COP",
                 ubicacionId,
+                fechaVencimiento,
                 enviarEtiqueta = true,
                 cantidadEtiquetas = 1,
             } = req.body;
 
             const artRows = await AppDataSource.query(
-                `SELECT TOP 1 Id, Codigo, Nombre, PrecioVenta, PrecioVentaUSD, PrecioVentaCOP, PrecioVentaVES, UbicacionId
+                `SELECT TOP 1 Id, Codigo, Nombre, PrecioVenta, PrecioVentaUSD, PrecioVentaCOP, PrecioVentaVES, UbicacionId,
+                        CONVERT(VARCHAR(10), FechaVencimiento, 23) AS FechaVencimiento
                  FROM Articulos WHERE Id = @0`,
                 [articuloId]
             );
@@ -551,6 +621,28 @@ export class TomaInventarioController {
                 ? (ubicacionId ? Number(ubicacionId) : null)
                 : actual.UbicacionId;
 
+            let nuevaFechaVenc: string | null = actual.FechaVencimiento || null;
+            let cambioVencimiento = false;
+            if (fechaVencimiento !== undefined) {
+                const rawFv = String(fechaVencimiento || "").trim();
+                if (!rawFv) {
+                    if (actual.FechaVencimiento) cambioVencimiento = true;
+                    nuevaFechaVenc = null;
+                } else {
+                    let isoDate: string | null = null;
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(rawFv)) {
+                        isoDate = rawFv;
+                    } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(rawFv)) {
+                        const [dd, mm, yyyy] = rawFv.split("/");
+                        isoDate = `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+                    }
+                    if (isoDate) {
+                        if (isoDate !== actual.FechaVencimiento) cambioVencimiento = true;
+                        nuevaFechaVenc = isoDate;
+                    }
+                }
+            }
+
             await AppDataSource.query(
                 `UPDATE Articulos
                  SET Nombre = @0,
@@ -559,9 +651,10 @@ export class TomaInventarioController {
                      PrecioVentaUSD = @2,
                      PrecioVentaCOP = @3,
                      PrecioVentaVES = @4,
-                     UbicacionId = @5
-                 WHERE Id = @6`,
-                [nuevoNombre, nuevoCodigo, precioUSD, precioCOP, precioVES, nuevaUbicacionId, articuloId]
+                     UbicacionId = @5,
+                     FechaVencimiento = CASE WHEN @6 IS NULL THEN NULL ELSE CAST(@6 AS DATE) END
+                 WHERE Id = @7`,
+                [nuevoNombre, nuevoCodigo, precioUSD, precioCOP, precioVES, nuevaUbicacionId, nuevaFechaVenc, articuloId]
             );
 
             // Detectar cambios para construir motivo de etiqueta
@@ -569,6 +662,7 @@ export class TomaInventarioController {
             if (nuevoNombre !== String(actual.Nombre).toUpperCase()) motivos.push("Descripción");
             if (nuevoCodigo !== String(actual.Codigo).toUpperCase()) motivos.push("Código");
             if (cambioPrecio) motivos.push("Precio");
+            if (cambioVencimiento) motivos.push("Vencimiento");
             const motivoFinal = motivos.length > 0
                 ? `Corrección Admin en Inventario (${motivos.join(", ")})`
                 : "Actualización de etiqueta desde Inventario";
@@ -640,6 +734,7 @@ export class TomaInventarioController {
                     PrecioVentaCOP: precioCOP,
                     PrecioVentaVES: precioVES,
                     UbicacionId: nuevaUbicacionId,
+                    FechaVencimiento: nuevaFechaVenc,
                 },
                 etiquetaEncolada,
             });

@@ -63,6 +63,7 @@ data class TomaItem(
     val precioVentaUSD: Double = 0.0,
     val precioVentaCOP: Double = 0.0,
     val precioVentaVES: Double = 0.0,
+    val fechaVencimiento: String? = null,
     val impactoUSD: Double,
     val contado: Boolean
 )
@@ -76,6 +77,7 @@ data class AdminEditResult(
     val precioVentaCOP: Double,
     val precioVentaVES: Double,
     val ubicacionId: Int?,
+    val fechaVencimiento: String? = null,
     val etiquetaEncolada: Boolean
 )
 
@@ -90,5 +92,7 @@ data class ConteoResult(
     val ubicacionId: Int?,
     val precioVentaUSD: Double = 0.0,
     val precioVentaCOP: Double = 0.0,
-    val precioVentaVES: Double = 0.0
+    val precioVentaVES: Double = 0.0,
+    val fechaVencimiento: String? = null,
+    val etiquetaEncolada: Boolean = false
 )
