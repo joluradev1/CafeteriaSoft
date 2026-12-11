@@ -132,8 +132,9 @@ export const ReporteArticulosEnCeroPage = () => {
       });
       setData(res.data);
     } catch (e: any) {
-      const msg = e?.response?.data?.mensaje || e?.message || 'Error al consultar artículos en reposición.';
-      setError(msg);
+      const baseMsg = e?.response?.data?.mensaje || e?.message || 'Error al consultar artículos en reposición.';
+      const detalle = e?.response?.data?.detalle ? ` (${e.response.data.detalle})` : '';
+      setError(`${baseMsg}${detalle}`);
       setData(null);
     } finally {
       setCargando(false);

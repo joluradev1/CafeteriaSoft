@@ -270,15 +270,25 @@ export class ReporteController {
                 return res.status(400).json({ mensaje: "La fecha inicial no puede ser posterior a la fecha final." });
             }
 
-            let condicionStock = `(ISNULL(s.Existencia, 0) <= 0 OR ISNULL(s.Existencia, 0) <= @2 OR (a.StockMinimo > 0 AND ISNULL(s.Existencia, 0) <= a.StockMinimo))`;
+            // Verificar dinámicamente si existen columnas opcionales (StockMinimo, Activo) para compatibilidad con BDs antiguas
+            const colCheck = await AppDataSource.query(`
+                SELECT COLUMN_NAME
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_NAME = 'Articulos' AND COLUMN_NAME IN ('StockMinimo', 'Activo')
+            `);
+            const colsSet = new Set((colCheck || []).map((c: any) => String(c.COLUMN_NAME).toLowerCase()));
+            const exprStockMin = colsSet.has("stockminimo") ? "ISNULL(a.StockMinimo, 0)" : "0";
+            const condActivo = colsSet.has("activo") ? "ISNULL(a.Activo, 1) = 1" : "1 = 1";
+
+            let condicionStock = `(ISNULL(s.Existencia, 0) <= 0 OR ISNULL(s.Existencia, 0) <= @2 OR (${exprStockMin} > 0 AND ISNULL(s.Existencia, 0) <= ${exprStockMin}))`;
             if (filtroStock === "SOLO_CERO") {
                 condicionStock = `(ISNULL(s.Existencia, 0) <= 0)`;
             } else if (filtroStock === "SOLO_BAJO_STOCK") {
-                condicionStock = `(ISNULL(s.Existencia, 0) > 0 AND (ISNULL(s.Existencia, 0) <= @2 OR (a.StockMinimo > 0 AND ISNULL(s.Existencia, 0) <= a.StockMinimo)))`;
+                condicionStock = `(ISNULL(s.Existencia, 0) > 0 AND (ISNULL(s.Existencia, 0) <= @2 OR (${exprStockMin} > 0 AND ISNULL(s.Existencia, 0) <= ${exprStockMin})))`;
             }
 
             let filtroWhere = `
-                WHERE ISNULL(a.Activo, 1) = 1
+                WHERE ${condActivo}
                   AND ${condicionStock}
                   AND (
                       vp.CantidadVendidaPeriodo > 0 
@@ -288,17 +298,26 @@ export class ReporteController {
 
             if (criterio === "ULTIMA_VENTA_EN_RANGO") {
                 filtroWhere = `
-                    WHERE ISNULL(a.Activo, 1) = 1
+                    WHERE ${condActivo}
                       AND ${condicionStock}
                       AND CAST(vh.UltimaVentaFecha AS DATE) >= CAST(@0 AS DATE) 
                       AND CAST(vh.UltimaVentaFecha AS DATE) <= CAST(@1 AS DATE)
                 `;
             } else if (criterio === "TODOS_EN_CERO") {
                 filtroWhere = `
-                    WHERE ISNULL(a.Activo, 1) = 1
+                    WHERE ${condActivo}
                       AND ${condicionStock}
                 `;
             }
+
+            const exprOptimoBase = `CASE WHEN (ISNULL(s.Existencia, 0) * 2) > 1 THEN (ISNULL(s.Existencia, 0) * 2) ELSE 1 END`;
+            const exprStockOptimo = `
+                CASE 
+                    WHEN ${exprStockMin} > ISNULL(vp.CantidadVendidaPeriodo, 0) THEN ${exprStockMin}
+                    WHEN ISNULL(vp.CantidadVendidaPeriodo, 0) > 0 THEN ISNULL(vp.CantidadVendidaPeriodo, 0)
+                    ELSE ${exprOptimoBase}
+                END
+            `;
 
             const query = `
                 WITH VentasPeriodo AS (
@@ -354,7 +373,7 @@ export class ReporteController {
                     a.Codigo AS CodigoArticulo,
                     a.Nombre AS NombreArticulo,
                     a.Descripcion,
-                    ISNULL(a.StockMinimo, 0) AS StockMinimo,
+                    ${exprStockMin} AS StockMinimo,
                     ISNULL(s.Existencia, 0) AS ExistenciaActual,
                     ISNULL(vp.CantidadVendidaPeriodo, 0) AS CantidadVendidaPeriodo,
                     ISNULL(cp.CantidadCompradaPeriodo, 0) AS CantidadCompradaPeriodo,
@@ -378,27 +397,11 @@ export class ReporteController {
                     CONVERT(VARCHAR(10), uc.UltimaCompraFecha, 103) AS UltimaCompraFecha,
                     uc.UltimoCostoCompra,
                     -- Stock Óptimo (Nivel ideal que debería tenerse en tienda)
-                    CASE 
-                        WHEN ISNULL(a.StockMinimo, 0) > ISNULL(vp.CantidadVendidaPeriodo, 0) THEN a.StockMinimo
-                        WHEN ISNULL(vp.CantidadVendidaPeriodo, 0) > 0 THEN ISNULL(vp.CantidadVendidaPeriodo, 0)
-                        ELSE GREATEST(1, ISNULL(s.Existencia, 0) * 2)
-                    END AS StockOptimo,
+                    ${exprStockOptimo} AS StockOptimo,
                     -- Sugerido a reponer: diferencia entre StockOptimo y ExistenciaActual
                     CASE 
-                        WHEN (
-                            CASE 
-                                WHEN ISNULL(a.StockMinimo, 0) > ISNULL(vp.CantidadVendidaPeriodo, 0) THEN a.StockMinimo
-                                WHEN ISNULL(vp.CantidadVendidaPeriodo, 0) > 0 THEN ISNULL(vp.CantidadVendidaPeriodo, 0)
-                                ELSE GREATEST(1, ISNULL(s.Existencia, 0) * 2)
-                            END
-                        ) > ISNULL(s.Existencia, 0) 
-                        THEN (
-                            (CASE 
-                                WHEN ISNULL(a.StockMinimo, 0) > ISNULL(vp.CantidadVendidaPeriodo, 0) THEN a.StockMinimo
-                                WHEN ISNULL(vp.CantidadVendidaPeriodo, 0) > 0 THEN ISNULL(vp.CantidadVendidaPeriodo, 0)
-                                ELSE GREATEST(1, ISNULL(s.Existencia, 0) * 2)
-                            END) - ISNULL(s.Existencia, 0)
-                        )
+                        WHEN (${exprStockOptimo}) > ISNULL(s.Existencia, 0) 
+                        THEN ((${exprStockOptimo}) - ISNULL(s.Existencia, 0))
                         ELSE 1
                     END AS SugeridoReponer
                 FROM Articulos a
@@ -417,7 +420,8 @@ export class ReporteController {
                     a.Nombre ASC;
             `;
 
-            const rows = await AppDataSource.query(query, [desde, hasta, umbralBajoStock]);
+            const paramsQuery = filtroStock === "SOLO_CERO" ? [desde, hasta] : [desde, hasta, umbralBajoStock];
+            const rows = await AppDataSource.query(query, paramsQuery);
 
             let totalUnidadesVendidasPeriodo = 0;
             let totalInversionSugeridaUSD = 0;
